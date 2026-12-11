@@ -109,6 +109,11 @@
         .table-container td.onward-cell{ white-space:nowrap; text-align:right; }
         .onward-link{ font-size:10.5px; color:var(--ink-2); text-decoration:underline; text-underline-offset:2px; }
         .onward-link:hover{ color:var(--accent); }
+        .results-head{ display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+        .results-head .results-count{ margin-bottom:0; }
+        .map-btn{ font-family:inherit; font-size:11px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; background:#fffdf8; color:var(--accent); border:1px solid var(--accent); border-radius:2px; padding:6px 12px; cursor:pointer; }
+        .map-btn:hover{ background:#fff; color:var(--accent-dk); border-color:var(--accent-dk); }
+        #mapPanel{ margin-top:18px; scroll-margin-top:70px; }
         .sr-only{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
         .cap-warning{ color:var(--ink-2); border-top:1px solid var(--rule); padding:12px 0; margin-top:12px; font-size:12px; }
         .status-msg{ color:var(--ink-2); font-size:12.5px; font-style:italic; margin-top:15px; line-height:1.7; }
@@ -226,6 +231,7 @@
             </div>
         </div>
     </div>
+    <div id="mapPanel" hidden></div>
     <div id="sheetResults"></div>
 </div>
     </section>
@@ -284,6 +290,7 @@
     </footer>
 
     <script src="pickers.js"></script>
+    <script src="route-map.js"></script>
     <script>
 
     const SUPABASE_URL = "https://monitors-proxy.sam-skardon.workers.dev";
@@ -353,7 +360,7 @@
         const pageFlights=flights.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE);
         const start=currentPage*PAGE_SIZE+1, end=Math.min((currentPage+1)*PAGE_SIZE,flights.length);
         const arr=isSortAscending?' &uarr;':' &darr;';
-        let h=warn+`<div class="results-count">${flights.length} flights found &nbsp;&mdash;&nbsp; showing ${start}–${end}</div><div class="table-container"><table><thead><tr>`;
+        let h=warn+`<div class="results-head"><div class="results-count">${flights.length} flights found &nbsp;&mdash;&nbsp; showing ${start}–${end}</div><button type="button" class="map-btn" data-map>${mapOpen?'Hide map':'&#9992;&nbsp;Map these results'}</button></div><div class="table-container"><table><thead><tr>`;
         [['airline_name','Airline'],['flight','Flight'],['origin_name','Origin'],['dest_name','Destination'],['depart','Depart'],['arrive','Arrive'],['equipment','Equip.'],['frequency','Freq.']].forEach(([k,l])=>h+=`<th class="sortable" onclick="sortData('${k}')">${l}${currentSortColumn===k?arr:''}</th>`);
         h+='<th><span class="sr-only">Onward connections</span></th></tr></thead><tbody>';
         pageFlights.forEach(r=>{h+=`<tr><td>${esc(r.airline_name)}</td><td>${esc(r.flight)}</td><td>${esc(r.origin_name||r.origin_code)}</td><td>${esc(r.dest_name||r.dest_code)}</td><td>${esc(formatTime(r.depart))}</td><td>${esc(formatTime(r.arrive))}</td><td>${esc(r.equipment)}</td><td>${esc(r.frequency)}</td><td class="onward-cell">${onwardLink(r)}</td></tr>`;});
@@ -384,6 +391,7 @@
             return (d===null||(d>=depMin&&d<=depMax)) && (a===null||(a>=arrMin&&a<=arrMax));
         });
         currentSortColumn?executePoolSort(currentSortColumn,false):renderTable(currentResultsPool);
+        if(mapOpen) scheduleMapRefresh();
     }
     function minToLabel(m){let h=Math.floor(m/60),mm=m%60,ap=h>=12?'PM':'AM',hr=h%12;if(hr===0)hr=12;return hr+':'+String(mm).padStart(2,'0')+' '+ap;}
     function setupTimeRange(loId,hiId,fillId,outId,commit){
@@ -391,6 +399,9 @@
         function update(){
             let a=parseInt(lo.value,10),b=parseInt(hi.value,10);
             if(a>b){ if(document.activeElement===lo){hi.value=a;b=a;} else {lo.value=b;a=b;} }
+            // The slider moves in 5-minute steps, so its top stop is 11:55 PM; treat it as end of day
+            // (otherwise flights at 11:56–11:59 PM are hidden by default).
+            if(b>=1435) b=1439;
             fill.style.left=(a/1439*100)+'%';
             fill.style.width=((b-a)/1439*100)+'%';
             out.textContent=(a===0&&b>=1439)?'Any time':minToLabel(a)+' \u2013 '+minToLabel(b);
@@ -445,6 +456,8 @@
             if(destFilter)   filters.push(destFilter);
             if(hasA)filters.push(airlinePicker.filterParam('airline_name'));
             if(dy)filters.push(`days=ilike.${encodeURIComponent('%'+dy+'%')}`);
+            lastFilters=filters.slice();
+            lastMapMeta=mapMetaFor(selectedSeason, dy, hasO, hasD, hasA);
             const limit=1000,max=2000;let offset=0,keep=true;
             while(keep){
                 const url=`${SUPABASE_URL}/flights?${filters.join('&')}&limit=${limit}&offset=${offset}&order=depart.asc,id.asc`;   // id breaks ties so pages never overlap or skip rows
@@ -454,7 +467,7 @@
                 else if(allFetchedFlights.length>=max){keep=false;searchWasTruncated=true;}
                 else{offset+=limit;resultsContainer.innerHTML=`<p class="status-msg">Retrieved ${allFetchedFlights.length} rows, continuing...</p>`;}
             }
-            if(allFetchedFlights.length) applyPostSearchFilters(); else renderTable([]);
+            if(allFetchedFlights.length) applyPostSearchFilters(); else { renderTable([]); if(mapOpen) closeMap(); }
             filterSection.classList.toggle('hidden', allFetchedFlights.length===0);
             logSearch({tool:'flight-search',season:selectedSeason,origin:ov||null,destination:dv||null,airline:av||null,day_of_week:dy||null,result_count:allFetchedFlights.length});
         }catch(err){if(err.name==='AbortError')return;console.error(err);resultsContainer.innerHTML='<p class="error">Error retrieving data. Please try again.</p>';}
@@ -470,7 +483,85 @@
         [originPicker,destPicker,airlinePicker].forEach(p=>p.setSeason('',''));
         resetTimeSliders();
         allFetchedFlights=[];currentResultsPool=[];currentSortColumn='';isSortAscending=true;searchWasTruncated=false;currentPage=0;resultsContainer.innerHTML='';filterSection.classList.add('hidden');
+        closeMap();
     });
+
+    // ═══ Map these results (route-map.js) ═══════════════════════════════
+    // The map always shows every flight matching the search — including beyond the
+    // table's 2,000-flight display limit — filtered by the same time windows.
+    const DAY_NAMES={Mo:'Monday',Tu:'Tuesday',We:'Wednesday',Th:'Thursday',Fr:'Friday',Sa:'Saturday',Su:'Sunday'};
+    const mapPanel=document.getElementById('mapPanel');
+    let mapOpen=false, routeMap=null, mapTimer=null, mapFullCache={key:'',rows:null};
+    let lastFilters=[], lastMapMeta=null;
+
+    function mapMetaFor(season, day, hasO, hasD, hasA){
+        const o=seasonInput.options[seasonInput.selectedIndex];
+        const seasonLabel=o?o.textContent:season;
+        const place=p=>{ const s=p.selection; if(!s) return p.displayName(); return s.label||s.name; };
+        let title;
+        if(hasA){
+            title=airlinePicker.displayName();
+            if(hasO&&hasD) title+=` \u00b7 ${place(originPicker)} \u2013 ${place(destPicker)}`;
+            else if(hasO) title+=` \u00b7 from ${place(originPicker)}`;
+            else if(hasD) title+=` \u00b7 to ${place(destPicker)}`;
+        } else if(hasO&&hasD) title=`${place(originPicker)} \u2013 ${place(destPicker)}`;
+        else if(hasO) title=`Flights from ${place(originPicker)}`;
+        else title=`Flights to ${place(destPicker)}`;
+        return { title, seasonLabel, day, perDay:!!day, perDayLabel: day?`flights on ${DAY_NAMES[day]}s`:'' };
+    }
+    function timeWindowText(){
+        const parts=[];
+        if(depMin>0||depMax<1439) parts.push(`departing ${minToLabel(depMin)}\u2013${minToLabel(depMax)}`);
+        if(arrMin>0||arrMax<1439) parts.push(`arriving ${minToLabel(arrMin)}\u2013${minToLabel(arrMax)}`);
+        return parts.join(' \u00b7 ');
+    }
+    function inTimeWindows(r){
+        const d=timeToMinutes(r.depart), a=timeToMinutes(r.arrive);
+        return (d===null||(d>=depMin&&d<=depMax)) && (a===null||(a>=arrMin&&a<=arrMax));
+    }
+    async function mapRows(){
+        if(!searchWasTruncated) return allFetchedFlights;
+        const key=lastFilters.join('&');
+        if(mapFullCache.key===key && mapFullCache.rows) return mapFullCache.rows;
+        const rows=[];
+        for(let offset=0, guard=0; guard<150; guard++){
+            const url=`${SUPABASE_URL}/flights?${key}&select=id,airline_name,origin_code,dest_code,depart,arrive,days&order=id.asc&limit=1000&offset=${offset}`;
+            const res=await fetch(url,{headers:HEADERS}); if(!res.ok) throw new Error(`API error: ${res.status}`);
+            const batch=await res.json(); if(!batch.length) break;
+            rows.push(...batch); offset+=batch.length;
+            if(routeMap) routeMap.message(`Gathering every flight for the map\u2026 ${rows.length.toLocaleString('en-US')} so far`);
+        }
+        mapFullCache={key,rows};
+        return rows;
+    }
+    async function refreshMap(){
+        if(!mapOpen||!lastMapMeta) return;
+        const meta=lastMapMeta;
+        try{
+            if(searchWasTruncated && routeMap) routeMap.message('Gathering every flight for the map\u2026');
+            const rows=(await mapRows()).filter(inTimeWindows);
+            if(!mapOpen) return;
+            const sub=[meta.seasonLabel, meta.day?`${DAY_NAMES[meta.day]}s`:'', timeWindowText()].filter(Boolean).join(' \u00b7 ');
+            routeMap.render({ flights:rows, title:meta.title, subtitle:sub, perDay:meta.perDay, perDayLabel:meta.perDayLabel });
+        }catch(err){ console.error(err); if(routeMap) routeMap.message('Error loading flights for the map. Please try again.'); }
+    }
+    function scheduleMapRefresh(){ clearTimeout(mapTimer); mapTimer=setTimeout(refreshMap,300); }
+    function setMapButtons(){ resultsContainer.querySelectorAll('[data-map]').forEach(b=>b.innerHTML=mapOpen?'Hide map':'&#9992;&nbsp;Map these results'); }
+    function openMap(){
+        if(!window.RouteMap){ alert('The map could not be loaded.'); return; }
+        mapOpen=true; mapPanel.hidden=false;
+        if(!routeMap) routeMap=RouteMap.create(mapPanel,{ baseUrl:SUPABASE_URL, onClose:closeMap,
+            nameFor:code=>{ const e=AirportPicker._dir.airportByCode[code]; return e?e.name:code; } });
+        setMapButtons();
+        mapPanel.scrollIntoView({behavior:'smooth',block:'start'});
+        refreshMap();
+    }
+    function closeMap(){
+        mapOpen=false; clearTimeout(mapTimer);
+        if(routeMap){ routeMap.destroy(); routeMap=null; }
+        mapPanel.hidden=true; setMapButtons();
+    }
+    resultsContainer.addEventListener('click',e=>{ if(e.target.closest('[data-map]')) (mapOpen?closeMap():openMap()); });
 
     </script>
 
