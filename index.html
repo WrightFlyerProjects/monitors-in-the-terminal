@@ -197,6 +197,9 @@
         .interline-tag { display: inline-block; background: #9a6a12; color: #fff; font-size: 9.5px; font-weight: 700; padding: 1px 6px; text-transform: uppercase; letter-spacing: 0.5px; margin-right: 4px; }
 
         .layover-bar { background-color: #f7ebd9; color: #a04000; padding: 8px 15px; font-size: 11px; font-weight: 700; text-align: center; border-top: 2px dotted #c5b6a1; border-bottom: 2px dotted #c5b6a1; }
+        .conn-link { display: inline-block; margin-left: 12px; font-weight: 400; color: #7a5a3a; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+        .conn-link:hover { color: #bf360c; }
+        @media (max-width: 640px) { .conn-link { display: block; margin: 4px 0 0; } }
         
         .flight-leg { padding: 10px 15px; display: grid; grid-template-columns: 0.7fr 1.4fr 1.6fr 1.6fr 1.2fr 0.8fr; align-items: center; font-size: 13px; border-bottom: 1px dashed #e1d5c5; }
         .leg-title { font-weight: 700; color: #7f684f; font-size: 11px; text-transform: uppercase; }
@@ -709,6 +712,8 @@
         return sameAirline && f1 !== '' && f2 !== '' && f1 === f2;
     }
 
+    // Pages through results. Flight queries pass order=id.asc: paging needs a unique
+    // sort key, or rows can repeat or go missing at the 1,000-row page boundaries.
     async function fetchAll(url, signal, pageLimit = 1000) {
         let results = [];
         let offset  = 0;
@@ -744,15 +749,14 @@
 
     async function initializeDropdowns() {
         try {
-            const [seasonsRes, affiliatesRes] = await Promise.all([
+            const [seasonsRes, affiliates] = await Promise.all([
                 fetch(`${SUPABASE_URL}/seasons?select=season_code,season_label&order=season_order.asc`, { headers: HEADERS }),
-                fetch(`${SUPABASE_URL}/airline_affiliates?select=airline_1,airline_2,display_name&limit=1000`, { headers: HEADERS }),
+                fetchAll(`${SUPABASE_URL}/airline_affiliates?select=airline_1,airline_2,display_name&order=airline_1.asc,airline_2.asc`),
                 AirportPicker.load(SUPABASE_URL)
             ]);
-            if (!seasonsRes.ok || !affiliatesRes.ok) throw new Error();
+            if (!seasonsRes.ok) throw new Error();
 
             const seasons   = await seasonsRes.json();
-            const affiliates = await affiliatesRes.json();
 
             // Store timeless affiliates persistently -- these never change between searches.
             // Partnerships are season-specific and merged in fresh at each search start.
@@ -959,17 +963,32 @@
     }
 
     // Fetch the middle-segment pool once per search (used by every deepen).
+    // A 2-stop's middle leg must run from a first-stop airport (anywhere the origin
+    // flies) to a second-stop airport (anywhere with a flight into the destination),
+    // so we ask for exactly those flights — every candidate hub, no cap, and far
+    // less data than pulling each hub's whole departure list.
+    const MIDDLE_CHUNK = 150;   // airport codes per in.(…) list, to keep URLs a sane length
     async function ensureMiddles() {
         if (middlesFetched) return;
         const base = `${SUPABASE_URL}/flights`;
         const seasonFilter = `season=eq.${encodeURIComponent(currentSeason)}`;
         const originCodes = legPools.originCodes;   // all origin airports (several for a metro)
-        const hubACandidates = [...new Set(legPools.leg1.map(f => f.dest_code).filter(c => c && !originCodes.has(c)))].slice(0, 20);
-        const middleResults = await Promise.all(
-            hubACandidates.map(h => fetchAll(`${base}?${seasonFilter}&origin_code=eq.${encodeURIComponent(h)}`, currentSignal).catch(() => []))
-        );
+        const destCodes = new Set(legPools.leg2.map(f => f.dest_code).filter(Boolean));
+        const usable = c => c && !originCodes.has(c) && !destCodes.has(c);
+        const hubAs = [...new Set(legPools.leg1.map(f => f.dest_code).filter(usable))];
+        const hubBs = [...new Set(legPools.leg2.map(f => f.origin_code).filter(usable))];
+        const chunk = arr => { const out = []; for (let i = 0; i < arr.length; i += MIDDLE_CHUNK) out.push(arr.slice(i, i + MIDDLE_CHUNK)); return out; };
+        const inList = codes => `in.(${codes.map(encodeURIComponent).join(',')})`;
+        const requests = [];
+        chunk(hubAs).forEach(a => chunk(hubBs).forEach(b => requests.push(
+            fetchAll(`${base}?${seasonFilter}&origin_code=${inList(a)}&dest_code=${inList(b)}&order=id.asc`, currentSignal))));
+        const results = await Promise.all(requests);   // a failure here surfaces as an error rather than silently missing hubs
         middleByHubA = {};
-        hubACandidates.forEach((h, i) => { middleByHubA[h] = middleResults[i]; middleResults[i].forEach(f => carrierUniverse.add(f.airline_name)); });
+        results.flat().forEach(f => {
+            if (!f.origin_code || f.origin_code === f.dest_code) return;
+            (middleByHubA[f.origin_code] = middleByHubA[f.origin_code] || []).push(f);
+            carrierUniverse.add(f.airline_name);
+        });
         middlesFetched = true;
     }
 
@@ -993,8 +1012,10 @@
             sortPool(sortSelect.value || 'totalTime');
             rebuildAirlineChips();
         } catch (err) {
-            if (err.name !== 'AbortError') console.error(err);
             deepenInProgress = false;
+            if (err.name === 'AbortError') return;
+            console.error(err);
+            resultsContainer.innerHTML = '<p class="error">Error retrieving connections. Please try again.</p>';
             return;
         }
         deepenInProgress = false;
@@ -1107,6 +1128,11 @@
             const routeSummary = `${esc(conn.leg1.origin_code)} &rarr; ${esc(finalLegForRoute.dest_code)} &nbsp;|&nbsp; ${esc(carrierText)}`;
             const changeNote = (a, b) => (conn.isInterline && !areAffiliatedAirlines(a.airline_name, b.airline_name))
                 ? ` &middot; CHANGE TO ${esc(b.airline_name)}` : '';
+            // Day the inbound leg to the second connection departs, when a day filter is on
+            const leg2Day = (activeDay && conn.isTwoStop)
+                ? rotateDay(activeDay, legCrossesMidnight(timeToMinutes(conn.leg1.depart), timeToMinutes(conn.leg1.arrive))
+                    + layoverCrossesMidnight(timeToMinutes(conn.leg1.arrive), timeToMinutes(conn.leg2.depart)))
+                : null;
 
             html += `
                 <div class="connection-card">
@@ -1116,16 +1142,27 @@
                     </div>
                     ${legRow(conn.leg1, 'Flight 1')}`;
             if (!conn.isNonStop) {
-                html += `<div class="layover-bar">CONNECTION AT ${esc(conn.leg2.origin_name || conn.leg2.origin_code)}: ${formatMinutes(conn.layover1)} layover${changeNote(conn.leg1, conn.leg2)}</div>`;
+                html += `<div class="layover-bar">CONNECTION AT ${esc(conn.leg2.origin_name || conn.leg2.origin_code)}: ${formatMinutes(conn.layover1)} layover${changeNote(conn.leg1, conn.leg2)}${connectionsLink(conn.leg1, conn.leg2, activeDay)}</div>`;
                 html += legRow(conn.leg2, 'Flight 2');
                 if (conn.isTwoStop) {
-                    html += `<div class="layover-bar">CONNECTION AT ${esc(conn.leg3.origin_name || conn.leg3.origin_code)}: ${formatMinutes(conn.layover2)} layover${changeNote(conn.leg2, conn.leg3)}</div>`;
+                    html += `<div class="layover-bar">CONNECTION AT ${esc(conn.leg3.origin_name || conn.leg3.origin_code)}: ${formatMinutes(conn.layover2)} layover${changeNote(conn.leg2, conn.leg3)}${connectionsLink(conn.leg2, conn.leg3, leg2Day)}</div>`;
                     html += legRow(conn.leg3, 'Flight 3');
                 }
             }
             html += `</div>`;
         });
         resultsContainer.innerHTML = html;
+    }
+
+    // "All connections at ATL ↗" — opens View the Monitors (new tab) with the onward board
+    // for the inbound leg. Interline changes open on "All departures", since the next
+    // flight isn't on a partner airline.
+    function connectionsLink(inLeg, nextLeg, dayCode) {
+        if (!inLeg || inLeg.id == null) return '';
+        const q = new URLSearchParams({ inbound: inLeg.id });
+        if (dayCode) q.set('day', dayCode);
+        if (nextLeg && !areAffiliatedAirlines(inLeg.airline_name, nextLeg.airline_name)) q.set('view', 'all');
+        return `<a class="conn-link" href="view-the-monitors.html?${q.toString()}" target="_blank" rel="noopener" title="See every onward flight from ${esc(inLeg.dest_code)} on the departure board">All connections at ${esc(inLeg.dest_code)} &#8599;</a>`;
     }
 
     function sortPool(criterion) {
@@ -1284,22 +1321,20 @@
             // season's partnerships (so nothing bleeds across seasons).
             affiliationSet     = new Set(baseAffiliationSet);
             affiliationDisplay = { ...baseAffiliationDisplay };
-            const partnershipsRes = await fetch(
-                `${SUPABASE_URL}/airline_partnerships?select=airline_1,airline_2,display_name&season=eq.${encodeURIComponent(season)}`,
-                { headers: HEADERS, signal }
-            );
-            if (partnershipsRes.ok) {
-                (await partnershipsRes.json()).forEach(r => {
-                    const key = affiliationKey(r.airline_1, r.airline_2);
-                    affiliationSet.add(key);
-                    affiliationDisplay[key] = r.display_name;
-                });
-            }
+            const partnerships = await fetchAll(
+                `${SUPABASE_URL}/airline_partnerships?select=airline_1,airline_2,display_name&season=eq.${encodeURIComponent(season)}&order=airline_1.asc,airline_2.asc`,
+                signal
+            ).catch(err => { if (err.name === 'AbortError') throw err; console.error(err); return []; });
+            partnerships.forEach(r => {
+                const key = affiliationKey(r.airline_1, r.airline_2);
+                affiliationSet.add(key);
+                affiliationDisplay[key] = r.display_name;
+            });
 
             const [resDirect, resLeg1, resLeg2] = await Promise.all([
-                fetchAll(`${base}?${seasonFilter}&${originFilter}&${destFilter}`, signal),
-                fetchAll(`${base}?${seasonFilter}&${originFilter}`, signal),
-                fetchAll(`${base}?${seasonFilter}&${destFilter}`, signal)
+                fetchAll(`${base}?${seasonFilter}&${originFilter}&${destFilter}&order=id.asc`, signal),
+                fetchAll(`${base}?${seasonFilter}&${originFilter}&order=id.asc`, signal),
+                fetchAll(`${base}?${seasonFilter}&${destFilter}&order=id.asc`, signal)
             ]);
 
             legPools = { direct: resDirect, leg1: resLeg1, leg2: resLeg2, originCodes: new Set(originCodeList) };

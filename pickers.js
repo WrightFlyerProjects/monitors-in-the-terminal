@@ -19,6 +19,7 @@
    Every picker instance
      p.setSeason(code, label)   p.resolve()   p.filterParam(field)   p.codes()
      p.displayName()            p.hasText()   p.clear()              p.setFromText(str)
+     p.selectCode(code)         (exact airport code / airline name, e.g. from a link)
    ═══════════════════════════════════════════════════════════════════════ */
 (function () {
     'use strict';
@@ -177,6 +178,7 @@
                 (meta ? `<span class="ap-meta">${meta}</span>` : '');
         },
         rowClass(r) { return (r.e.type === 'metro' ? 'ap-metro' : '') + (r.member ? ' ap-member' : ''); },
+        byCode(code) { return airportDir.airportByCode[code] || null; },
         describe(e) { return e.type === 'airport' ? `${e.label} (${e.code})` : e.label; },
         codes(e) { return e.type === 'metro' ? e.members.map(a => a.code) : [e.code]; },
         filterParam(field, e) {
@@ -290,6 +292,7 @@
             return `<span class="ap-name">${escHtml(e.label)}</span>`;
         },
         rowClass(r) { return r.e.type === 'group' ? 'ap-metro ap-group' : 'ap-airline'; },
+        byCode(name) { return airlineDir.airlines.find(a => a.name === name) || null; },
         describe(e) { return e.label; },
         codes(e, season) { return e.type === 'group' ? this.groupMembers(e, season).map(a => a.name) : [e.name]; },
         filterParam(field, e, season) {
@@ -551,6 +554,12 @@ input.ap-invalid{border-color:#a3281a !important;}
                 const m = src.exactMatch(text, opts, season) || (src.search(text, opts, season)[0] || {}).e || null;
                 if (m) choose(m, true); else { input.value = text; selection = null; }
                 return m;
+            },
+            /* Select one specific airport (by code) or airline (by exact name), e.g. from a link. */
+            selectCode(code) {
+                const e = src.isLoaded() ? src.byCode(code) : null;
+                if (e) choose(e, true);
+                return e;
             },
             focus() { input.focus(); },
             _setSelectionRaw(sel, text) { selection = sel; input.value = text; close(); validate(); },

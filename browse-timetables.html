@@ -106,6 +106,10 @@
         .table-container td:nth-child(2), .table-container td:nth-child(5), .table-container td:nth-child(6), .table-container td:nth-child(8){ white-space:nowrap; }
         .table-container tr:nth-child(even) td{ background:#f1ead9; }
         .table-container tr:hover td{ background:#eae0c8; }
+        .table-container td.onward-cell{ white-space:nowrap; text-align:right; }
+        .onward-link{ font-size:10.5px; color:var(--ink-2); text-decoration:underline; text-underline-offset:2px; }
+        .onward-link:hover{ color:var(--accent); }
+        .sr-only{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
         .cap-warning{ color:var(--ink-2); border-top:1px solid var(--rule); padding:12px 0; margin-top:12px; font-size:12px; }
         .status-msg{ color:var(--ink-2); font-size:12.5px; font-style:italic; margin-top:15px; line-height:1.7; }
         .status-msg a{ color:var(--accent); text-decoration:underline; }
@@ -296,7 +300,7 @@
     const originInput = document.getElementById('originInput');
     const destinationInput = document.getElementById('destinationInput');
     const airlineInput = document.getElementById('airlineInput');
-    let lastSearchWasRoute=false;
+    let lastSearchWasRoute=false, lastSearchDay='';
     let allFetchedFlights=[], currentResultsPool=[], currentSortColumn="", isSortAscending=true, searchWasTruncated=false, activeAbortController=null, currentPage=0;
     function formatTime(t){if(!t)return'';const[h,m]=t.split(':');let hr=parseInt(h);const ap=hr>=12?'PM':'AM';if(hr===0)hr=12;else if(hr>12)hr-=12;return`${hr}:${m} ${ap}`;}
     function timeToMinutes(t){if(!t)return null;const p=t.split(':');if(p.length<2)return null;const h=parseInt(p[0]),m=parseInt(p[1]);return isNaN(h)||isNaN(m)?null:h*60+m;}
@@ -351,8 +355,8 @@
         const arr=isSortAscending?' &uarr;':' &darr;';
         let h=warn+`<div class="results-count">${flights.length} flights found &nbsp;&mdash;&nbsp; showing ${start}–${end}</div><div class="table-container"><table><thead><tr>`;
         [['airline_name','Airline'],['flight','Flight'],['origin_name','Origin'],['dest_name','Destination'],['depart','Depart'],['arrive','Arrive'],['equipment','Equip.'],['frequency','Freq.']].forEach(([k,l])=>h+=`<th class="sortable" onclick="sortData('${k}')">${l}${currentSortColumn===k?arr:''}</th>`);
-        h+='</tr></thead><tbody>';
-        pageFlights.forEach(r=>{h+=`<tr><td>${esc(r.airline_name)}</td><td>${esc(r.flight)}</td><td>${esc(r.origin_name||r.origin_code)}</td><td>${esc(r.dest_name||r.dest_code)}</td><td>${esc(formatTime(r.depart))}</td><td>${esc(formatTime(r.arrive))}</td><td>${esc(r.equipment)}</td><td>${esc(r.frequency)}</td></tr>`;});
+        h+='<th><span class="sr-only">Onward connections</span></th></tr></thead><tbody>';
+        pageFlights.forEach(r=>{h+=`<tr><td>${esc(r.airline_name)}</td><td>${esc(r.flight)}</td><td>${esc(r.origin_name||r.origin_code)}</td><td>${esc(r.dest_name||r.dest_code)}</td><td>${esc(formatTime(r.depart))}</td><td>${esc(formatTime(r.arrive))}</td><td>${esc(r.equipment)}</td><td>${esc(r.frequency)}</td><td class="onward-cell">${onwardLink(r)}</td></tr>`;});
         h+='</tbody></table></div>';
         if(totalPages>1){
             h+=`<div class="pagination">
@@ -362,6 +366,13 @@
             </div>`;
         }
         resultsContainer.innerHTML=h;
+    }
+    // "Connections ↗" — opens View the Monitors (new tab) with this flight's onward board
+    function onwardLink(r){
+        if(r.id==null) return '';
+        const q=new URLSearchParams({inbound:r.id});
+        if(lastSearchDay) q.set('day',lastSearchDay);
+        return `<a class="onward-link" href="view-the-monitors.html?${q.toString()}" target="_blank" rel="noopener" title="View onward connections at ${esc(r.dest_code)}">Connections&nbsp;&#8599;</a>`;
     }
     window.changePage=function(dir){currentPage+=dir;renderTable(currentResultsPool);window.scrollTo({top:0,behavior:'smooth'});};
     let depMin=0, depMax=1439, arrMin=0, arrMax=1439;
@@ -419,7 +430,7 @@
         if(hasA&&!airlinePicker.resolve()){airlinePicker.focus();return;}
         if(hasO&&hasD){const dset=new Set(destPicker.codes());if(originPicker.codes().some(c=>dset.has(c))){alert('Origin and destination cannot be the same airport or metro area.');return;}}
         const ov=hasO?originPicker.displayName():'', dv=hasD?destPicker.displayName():'', av=hasA?airlinePicker.displayName():'';
-        lastSearchWasRoute=hasO&&hasD;
+        lastSearchWasRoute=hasO&&hasD; lastSearchDay=dayInput.value||'';
         if(activeAbortController)activeAbortController.abort();
         activeAbortController=new AbortController();const signal=activeAbortController.signal;
         allFetchedFlights=[];currentResultsPool=[];currentSortColumn='';isSortAscending=true;searchWasTruncated=false;currentPage=0;
@@ -436,7 +447,7 @@
             if(dy)filters.push(`days=ilike.${encodeURIComponent('%'+dy+'%')}`);
             const limit=1000,max=2000;let offset=0,keep=true;
             while(keep){
-                const url=`${SUPABASE_URL}/flights?${filters.join('&')}&limit=${limit}&offset=${offset}&order=depart.asc`;
+                const url=`${SUPABASE_URL}/flights?${filters.join('&')}&limit=${limit}&offset=${offset}&order=depart.asc,id.asc`;   // id breaks ties so pages never overlap or skip rows
                 const res=await fetch(url,{headers:HEADERS,signal});if(!res.ok)throw new Error(`API error: ${res.status}`);
                 const batch=await res.json();allFetchedFlights=allFetchedFlights.concat(batch);
                 if(batch.length<limit)keep=false;
