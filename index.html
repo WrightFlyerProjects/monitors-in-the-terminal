@@ -1406,15 +1406,17 @@
     });
 
     // ═══ Map these results (route-map.js) ═══════════════════════════════
-    // Maps every itinerary that passes the current filters (not just the 50 shown),
-    // drawing each flight segment once.
+    // Maps the 50 fastest itineraries that pass the current filters (the same cap as
+    // the result cards), drawing each flight segment once. Mapping every option
+    // between two big hubs would sprawl across continents.
     const DAY_NAMES = { Mo: 'Monday', Tu: 'Tuesday', We: 'Wednesday', Th: 'Thursday', Fr: 'Friday', Sa: 'Saturday', Su: 'Sunday' };
     const mapPanel = document.getElementById('mapPanel');
     let mapOpen = false, routeMap = null, mapTimer = null, mapMeta = null;
 
     function refreshMap() {
         if (!mapOpen || !routeMap || !mapMeta) return;
-        const conns = computeFiltered();
+        const all = computeFiltered();
+        const conns = all.slice().sort((a, b) => a.totalTravelMinutes - b.totalTravelMinutes).slice(0, MAX_RESULTS);
         const legs = new Map();
         conns.forEach(c => [c.leg1, c.leg2, c.leg3].forEach(l => {
             if (!l) return;
@@ -1427,7 +1429,9 @@
         if (activeDay) parts.push(`${DAY_NAMES[activeDay]}s`);
         if (depMinInput.value !== '00:00' || depMaxInput.value !== '23:59') parts.push(`departing ${fmtMin(depMinInput.value)}\u2013${fmtMin(depMaxInput.value)}`);
         if (arrMinInput.value !== '00:00' || arrMaxInput.value !== '23:59') parts.push(`arriving ${fmtMin(arrMinInput.value)}\u2013${fmtMin(arrMaxInput.value)}`);
-        parts.push(`${conns.length.toLocaleString('en-US')} itinerar${conns.length === 1 ? 'y' : 'ies'}`);
+        parts.push(all.length > conns.length
+            ? `${conns.length} fastest of ${all.length.toLocaleString('en-US')} itineraries`
+            : `${conns.length} itinerar${conns.length === 1 ? 'y' : 'ies'}`);
         routeMap.render({ flights: [...legs.values()], title: mapMeta.title, subtitle: parts.join(' \u00b7 '),
             emphasize: mapMeta.emphasize });
     }
