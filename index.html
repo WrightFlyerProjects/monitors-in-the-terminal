@@ -212,6 +212,10 @@
         .status-msg { color: #6d6247; font-style: italic; text-align: center; margin-top: 20px; font-size: 13px; }
         .error { color: #a3281a; text-align: center; font-weight: 700; }
         .results-count { font-size: 13px; font-weight: 700; margin-bottom: 15px; color: #2b2317; }
+        .results-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+        .map-btn { flex-shrink: 0; padding: 6px 12px; font-size: 11px; letter-spacing: .6px; background: #fcf8f2; color: #bf360c; border: 1px solid #bf360c; box-shadow: none; }
+        .map-btn:hover { background: #fff; color: #8f2708; border-color: #8f2708; }
+        #mapPanel { scroll-margin-top: 70px; }
 
         /* ── Post-search filter bar ── */
         .filter-bar { max-width: 800px; margin: 0 auto 20px auto; background: #e2edd8; border: 1px solid #c4dbb0; box-sizing: border-box; }
@@ -413,6 +417,7 @@
         </div>
     </div>
 
+    <div id="mapPanel" class="results-wrapper" hidden></div>
     <div id="connectionResults" class="results-wrapper"></div>
     </section>
 
@@ -493,6 +498,7 @@
     </footer>
 
     <script src="pickers.js"></script>
+    <script src="route-map.js"></script>
     <script>
 
     const SUPABASE_URL = "https://monitors-proxy.sam-skardon.workers.dev";
@@ -814,7 +820,7 @@
 
     initializeDropdowns();
 
-    // ── Build helpers (extracted & unit-tested; see test-itin.js) ───────────
+    // ── Build helpers ───────────────────────────────────────────────────────
     function dedupeKey(conn) {
         return [conn.leg1, conn.leg2, conn.leg3].filter(Boolean)
             .map(l => `${l.airline_name}#${l.flight}#${l.origin_code}#${l.depart}#${l.dest_code}#${l.arrive}`).join('||');
@@ -1072,6 +1078,7 @@
             } else {
                 resultsContainer.innerHTML = '<p class="status-msg">No itineraries found for this route and year, even allowing connections between unaffiliated airlines.</p>';
             }
+            if (mapOpen) scheduleMapRefresh();
             return;
         }
 
@@ -1090,7 +1097,7 @@
                 </div>`;
         }
 
-        let html = `<div class="results-count">Results: ${displayed.length}${isTwoStopOnly ? noticeHtml : ''}</div>${!isTwoStopOnly && wasCapped ? noticeHtml : ''}`;
+        let html = `<div class="results-count results-head"><span>Results: ${displayed.length}${isTwoStopOnly ? noticeHtml : ''}</span><button type="button" class="map-btn" data-map>${mapOpen ? 'Hide map' : '&#9992;&nbsp;Map these results'}</button></div>${!isTwoStopOnly && wasCapped ? noticeHtml : ''}`;
         if (!interlineMode && isTwoStopOnly) {
             html += `<div class="interline-inline">Only 2-stop routings on affiliated airlines. <button type="button" class="interline-link" data-interline>Check for connections among non-affiliated carriers &rarr;</button></div>`;
         }
@@ -1152,6 +1159,7 @@
             html += `</div>`;
         });
         resultsContainer.innerHTML = html;
+        if (mapOpen) scheduleMapRefresh();
     }
 
     // "All connections at ATL ↗" — opens View the Monitors (new tab) with the onward board
@@ -1288,6 +1296,11 @@
         }
         const originVal = originPicker.displayName();
         const destVal   = destPicker.displayName();
+        mapMeta = {
+            title: `${originSel.label || originVal} to ${destSel.label || destVal}`,
+            seasonLabel: seasonLabelFor(season),
+            emphasize: [...originCodeList, ...destPicker.codes()]
+        };
 
         if (activeAbortController) activeAbortController.abort();
         activeAbortController = new AbortController();
@@ -1389,7 +1402,53 @@
         filterBar.classList.add('hidden');
         filterBar.classList.remove('open');
         resultsContainer.innerHTML = '';
+        closeMap();
     });
+
+    // ═══ Map these results (route-map.js) ═══════════════════════════════
+    // Maps every itinerary that passes the current filters (not just the 50 shown),
+    // drawing each flight segment once.
+    const DAY_NAMES = { Mo: 'Monday', Tu: 'Tuesday', We: 'Wednesday', Th: 'Thursday', Fr: 'Friday', Sa: 'Saturday', Su: 'Sunday' };
+    const mapPanel = document.getElementById('mapPanel');
+    let mapOpen = false, routeMap = null, mapTimer = null, mapMeta = null;
+
+    function refreshMap() {
+        if (!mapOpen || !routeMap || !mapMeta) return;
+        const conns = computeFiltered();
+        const legs = new Map();
+        conns.forEach(c => [c.leg1, c.leg2, c.leg3].forEach(l => {
+            if (!l) return;
+            const key = l.id != null ? 'id' + l.id : `${l.airline_name}#${l.flight}#${l.origin_code}#${l.depart}#${l.dest_code}`;
+            if (!legs.has(key)) legs.set(key, l);
+        }));
+        const fmtMin = m => minLabel(htmlTimeToMinutes(m));
+        const parts = [mapMeta.seasonLabel];
+        if (activeAirline) parts.push(activeAirline);
+        if (activeDay) parts.push(`${DAY_NAMES[activeDay]}s`);
+        if (depMinInput.value !== '00:00' || depMaxInput.value !== '23:59') parts.push(`departing ${fmtMin(depMinInput.value)}\u2013${fmtMin(depMaxInput.value)}`);
+        if (arrMinInput.value !== '00:00' || arrMaxInput.value !== '23:59') parts.push(`arriving ${fmtMin(arrMinInput.value)}\u2013${fmtMin(arrMaxInput.value)}`);
+        parts.push(`${conns.length.toLocaleString('en-US')} itinerar${conns.length === 1 ? 'y' : 'ies'}`);
+        routeMap.render({ flights: [...legs.values()], title: mapMeta.title, subtitle: parts.join(' \u00b7 '),
+            emphasize: mapMeta.emphasize });
+    }
+    function minLabel(m) { if (m == null) return ''; let h = Math.floor(m / 60), mm = m % 60, ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(mm).padStart(2, '0')} ${ap}`; }
+    function scheduleMapRefresh() { clearTimeout(mapTimer); mapTimer = setTimeout(refreshMap, 250); }
+    function setMapButtons() { resultsContainer.querySelectorAll('[data-map]').forEach(b => b.innerHTML = mapOpen ? 'Hide map' : '&#9992;&nbsp;Map these results'); }
+    function openMap() {
+        if (!window.RouteMap) { alert('The map could not be loaded.'); return; }
+        mapOpen = true; mapPanel.hidden = false;
+        if (!routeMap) routeMap = RouteMap.create(mapPanel, { baseUrl: SUPABASE_URL, onClose: closeMap,
+            nameFor: code => { const e = AirportPicker._dir.airportByCode[code]; return e ? e.name : code; } });
+        setMapButtons();
+        mapPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        refreshMap();
+    }
+    function closeMap() {
+        mapOpen = false; clearTimeout(mapTimer);
+        if (routeMap) { routeMap.destroy(); routeMap = null; }
+        mapPanel.hidden = true; setMapButtons();
+    }
+    resultsContainer.addEventListener('click', e => { if (e.target.closest('[data-map]')) (mapOpen ? closeMap() : openMap()); });
 
     </script>
 

@@ -120,6 +120,9 @@
         .board-table td.b-dim{ color:#5f9f6c; }
         .board-table tbody tr:hover td{ color:#c6ffd2; }
         .board-empty{ color:#5f8f6a; font-style:italic; padding:10px 0 4px; }
+        .map-btn{ font-family:inherit; font-size:11px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; background:#fffdf8; color:var(--accent); border:1px solid var(--accent); border-radius:2px; padding:6px 12px; cursor:pointer; }
+        .map-btn:hover{ color:var(--accent-dk); border-color:var(--accent-dk); background:#fff; }
+        #mapPanel{ margin-top:22px; scroll-margin-top:70px; }
         .b-plus{ font-size:9px; font-weight:400; color:#5f9f6c; margin-left:4px; vertical-align:super; text-shadow:none; }
         @media (max-width:820px){
             .wrap{ padding:0 20px; }
@@ -217,6 +220,7 @@
             </form>
 
             <div id="inboundSelector" class="results-wrapper"></div>
+            <div id="mapPanel" class="results-wrapper" hidden></div>
             <div id="boardResults" class="results-wrapper"></div>
         </div>
     </section>
@@ -257,6 +261,7 @@
     </footer>
 
     <script src="pickers.js"></script>
+    <script src="route-map.js"></script>
     <script>
 
     const SUPABASE_URL = "https://monitors-proxy.sam-skardon.workers.dev";
@@ -397,6 +402,7 @@
         connectForm.style.display = m==='connect'?'flex':'none';
         inboundSelector.innerHTML=''; boardResults.innerHTML='';
         activeCfg=null; activeRows=[]; boardAirline='__all__';
+        closeMap();
     }
 
     bswitchBtns.forEach(b=>b.addEventListener('click',()=>{
@@ -439,13 +445,16 @@
                     const need = rotateDay(day, nextDay);
                     if(!operatingDays(f.days).some(x=>rotateDay(x,legOff)===need)) return;
                 }
-                rows.push({ _delta:d, _plus:nextDay, time:f[timeField], airline:f.airline_name||'', flight:f.flight||'', place:f[placeField]||f[placeCode]||'', equip:f.equipment||'—', freq:f.frequency||'Daily' });
+                rows.push({ _f:f, _delta:d, _plus:nextDay, time:f[timeField], airline:f.airline_name||'', flight:f.flight||'', place:f[placeField]||f[placeCode]||'', equip:f.equipment||'—', freq:f.frequency||'Daily' });
             });
             rows.sort((a,b)=>a._delta-b._delta);
             activeRows=rows; boardAirline='__all__';
             activeCfg={ title: boardDir==='dep'?'Departures':'Arrivals', placeLabel: boardDir==='dep'?'Destination':'Origin',
                 sub: `${airport} \u00b7 ${dayLabel(day)} \u00b7 from ${formatTime(timeStr)}`, showConn:false,
-                emptyMsg: `No ${boardDir==='dep'?'departures':'arrivals'} in the four hours after ${formatTime(timeStr)}.` };
+                emptyMsg: `No ${boardDir==='dep'?'departures':'arrivals'} in the four hours after ${formatTime(timeStr)}.`,
+                map: { title: `${boardDir==='dep'?'Departures':'Arrivals'} \u00b7 ${(wiPicker.selection&&wiPicker.selection.label)||airport}`,
+                       sub: [selLabel(wiYear), day!=='ANY'?`${DAY_NAMES[day]}s`:'', `${formatTime(timeStr)} + 4 hours`].filter(Boolean).join(' \u00b7 '),
+                       emphasize: wiPicker.codes(), extra: [], day: day!=='ANY'?day:'' } };
             renderBoard();
             logSearch({tool:'view-the-monitors',season:year,origin:boardDir==='dep'?airport:null,destination:boardDir==='arr'?airport:null,airline:null,day_of_week:day!=='ANY'?day:null,result_count:rows.length});
         }catch(err){ if(err.name==='AbortError') return; console.error(err); boardResults.innerHTML='<p class="error">Error retrieving data. Please try again.</p>'; }
@@ -527,7 +536,7 @@
             const layoverNextDay = crossesMidnight(inArr, outDep);
             const outDays = operatingDays(out.days);
             if(!startDays.some(d=>outDays.includes(rotateDay(d, inOvernight + layoverNextDay)))) return;
-            connAll.push({ _delta:layover, _plus:layoverNextDay, time:out.depart, airline:out.airline_name||'', flight:out.flight||'', place:out.dest_name||out.dest_code||'', equip:out.equipment||'—', freq:out.frequency||'Daily', _isAff:areAffiliatedAirlines(inFlight.airline_name, out.airline_name) });
+            connAll.push({ _f:out, _delta:layover, _plus:layoverNextDay, time:out.depart, airline:out.airline_name||'', flight:out.flight||'', place:out.dest_name||out.dest_code||'', equip:out.equipment||'—', freq:out.frequency||'Daily', _isAff:areAffiliatedAirlines(inFlight.airline_name, out.airline_name) });
         });
         connAll.sort((a,b)=>a._delta-b._delta);
         connMode='affiliated'; boardAirline='__all__';
@@ -535,7 +544,10 @@
         activeCfg={ title:'Onward Connections', placeLabel:'Destination', sub:`${connHub} \u00b7 ${inFlight.airline_name||''} ${inFlight.flight||''} arrives ${formatTime(inFlight.arrive)}`, showConn:true,
             inAirline: inFlight.airline_name || 'this airline',
             yoursNote: yoursOnBoard.length ? `Your connections: ${yoursOnBoard.join(', ')}.` : '',
-            note:'Connections depart 35 minutes to 4 hours after your inbound arrives.', emptyMsg:'No valid connections from this flight.' };
+            note:'Connections depart 35 minutes to 4 hours after your inbound arrives.', emptyMsg:'No valid connections from this flight.',
+            map: { title: `Onward connections \u00b7 ${(cfHubPicker.selection&&cfHubPicker.selection.label)||connHub}`,
+                   sub: [`${inFlight.airline_name||''} ${inFlight.flight||''} from ${inFlight.origin_code}`, selLabel(cfYear), dayVal!=='ANY'?`${DAY_NAMES[dayVal]}s`:''].filter(Boolean).join(' \u00b7 '),
+                   emphasize: [inFlight.dest_code, inFlight.origin_code], extra: [inFlight], day: dayVal!=='ANY'?dayVal:'' } };
         applyConnMode();
         logSearch({tool:fromLink?'view-the-monitors-linked':'view-the-monitors',season:cfYear.value,origin:cfOrigin.value.trim()||null,destination:connHub||null,airline:inFlight.airline_name||null,day_of_week:cfDay.value!=='ANY'?cfDay.value:null,result_count:connAll.length});
     };
@@ -544,12 +556,53 @@
     window.setConnMode = function(m){ if(connMode===m) return; connMode=m; applyConnMode(); };
     window.boardAirlineChange = function(v){ boardAirline=v; renderBoard(); };
 
+    function shownRows(){
+        const rows=activeRows;
+        const airlines=new Set(rows.map(r=>r.airline));
+        if(boardAirline!=='__all__' && !airlines.has(boardAirline)) boardAirline='__all__';
+        return boardAirline==='__all__'?rows:rows.filter(r=>r.airline===boardAirline);
+    }
+
+    // ═══ Map these results (route-map.js) ═══════════════════════════════
+    // Maps what's on the board: a starburst from the terminal, or the inbound
+    // flight plus its onward connections (following the Your connections / All toggle).
+    const DAY_NAMES={Mo:'Monday',Tu:'Tuesday',We:'Wednesday',Th:'Thursday',Fr:'Friday',Sa:'Saturday',Su:'Sunday'};
+    const mapPanel=document.getElementById('mapPanel');
+    let mapOpen=false, routeMap=null, mapTimer=null;
+    function refreshMap(){
+        if(!mapOpen||!routeMap) return;
+        if(!activeCfg||!activeCfg.map){ closeMap(); return; }
+        const m=activeCfg.map;
+        let sub=m.sub;
+        if(activeCfg.showConn) sub+=` \u00b7 ${connMode==='affiliated'?'your connections':'all departures'}`;
+        if(!activeCfg.showConn && boardAirline!=='__all__') sub+=` \u00b7 ${boardAirline}`;
+        routeMap.render({ flights: m.extra.concat(shownRows().map(r=>r._f)), title:m.title, subtitle:sub, emphasize:m.emphasize,
+            perDay: !!m.day, perDayLabel: m.day?`flights on ${DAY_NAMES[m.day]}s`:'' });
+    }
+    function scheduleMapRefresh(){ clearTimeout(mapTimer); mapTimer=setTimeout(refreshMap,200); }
+    function openMap(){
+        if(!window.RouteMap){ alert('The map could not be loaded.'); return; }
+        mapOpen=true; mapPanel.hidden=false;
+        if(!routeMap) routeMap=RouteMap.create(mapPanel,{ baseUrl:SUPABASE_URL, onClose:closeMap,
+            nameFor:code=>{ const e=AirportPicker._dir.airportByCode[code]; return e?e.name:code; } });
+        boardResults.querySelectorAll('[data-map]').forEach(b=>b.textContent='Hide map');
+        mapPanel.scrollIntoView({behavior:'smooth',block:'start'});
+        refreshMap();
+    }
+    function closeMap(){
+        mapOpen=false; clearTimeout(mapTimer);
+        if(routeMap){ routeMap.destroy(); routeMap=null; }
+        mapPanel.hidden=true;
+        boardResults.querySelectorAll('[data-map]').forEach(b=>b.innerHTML='&#9992;&nbsp;Map these results');
+    }
+    boardResults.addEventListener('click',e=>{ if(e.target.closest('[data-map]')) (mapOpen?closeMap():openMap()); });
+
     function renderBoard(){
         if(!activeCfg) return;
         const rows=activeRows;
         const airlines=[...new Set(rows.map(r=>r.airline).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
         if(boardAirline!=='__all__' && !airlines.includes(boardAirline)) boardAirline='__all__';
-        const shown = boardAirline==='__all__'?rows:rows.filter(r=>r.airline===boardAirline);
+        const shown = shownRows();
 
         let controls='<div class="board-controls">';
         if(activeCfg.showConn){
@@ -559,7 +612,8 @@
             const opts='<option value="__all__">All airlines</option>'+airlines.map(a=>`<option value="${esc(a)}" ${boardAirline===a?'selected':''}>${esc(a)}</option>`).join('');
             controls+=`<label class="ctrl"><span class="ctrl-label">Airline</span><select class="board-airline" onchange="boardAirlineChange(this.value)">${opts}</select></label>`;
         }
-        controls+=`<span class="board-count">${shown.length} on the board</span></div>`;
+        controls+=`<span class="board-count">${shown.length} on the board</span><button type="button" class="map-btn" data-map>${mapOpen?'Hide map':'&#9992;&nbsp;Map these results'}</button></div>`;
+        if(mapOpen) scheduleMapRefresh();
         const notes = (activeCfg.showConn && connMode==='affiliated' && activeCfg.yoursNote ? `<p class="board-note">${esc(activeCfg.yoursNote)}</p>` : '')
             + (activeCfg.note ? `<p class="board-note">${esc(activeCfg.note)}</p>` : '');
 
@@ -577,8 +631,8 @@
         boardResults.innerHTML=controls+`<div class="board"><div class="board-screen">${banner}${table}</div></div>`+notes;
     }
 
-    wiClear.addEventListener('click',()=>{ if(abort) abort.abort(); walkinForm.reset(); wiPicker.clear(); wiPicker.setSeason('',''); wiTime.value='12:00'; boardDir='dep'; bswitchBtns.forEach(x=>x.classList.toggle('active',x.dataset.board==='dep')); activeCfg=null; activeRows=[]; boardAirline='__all__'; boardResults.innerHTML=''; });
-    cfClear.addEventListener('click',()=>{ if(abort) abort.abort(); connectForm.reset(); cfOriginPicker.clear(); cfHubPicker.clear(); cfOriginPicker.setSeason('',''); cfHubPicker.setSeason('',''); rawOutboundPool=[]; inboundMatches=[]; connAll=[]; connMode='affiliated'; boardAirline='__all__'; activeCfg=null; activeRows=[]; inboundSelector.innerHTML=''; boardResults.innerHTML=''; });
+    wiClear.addEventListener('click',()=>{ if(abort) abort.abort(); walkinForm.reset(); wiPicker.clear(); wiPicker.setSeason('',''); wiTime.value='12:00'; boardDir='dep'; bswitchBtns.forEach(x=>x.classList.toggle('active',x.dataset.board==='dep')); activeCfg=null; activeRows=[]; boardAirline='__all__'; boardResults.innerHTML=''; closeMap(); });
+    cfClear.addEventListener('click',()=>{ if(abort) abort.abort(); connectForm.reset(); cfOriginPicker.clear(); cfHubPicker.clear(); cfOriginPicker.setSeason('',''); cfHubPicker.setSeason('',''); rawOutboundPool=[]; inboundMatches=[]; connAll=[]; connMode='affiliated'; boardAirline='__all__'; activeCfg=null; activeRows=[]; inboundSelector.innerHTML=''; boardResults.innerHTML=''; closeMap(); });
 
     </script>
 

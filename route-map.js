@@ -9,6 +9,8 @@
      map.destroy();
 
      flights: rows with origin_code, dest_code, airline_name, days
+     emphasize: optional airport codes to feature (search origin/destination, the
+                board's airport): ringed dot, always labeled, never an off-map arrow
      nameFor(code) -> display name, e.g. "Charleston, SC (CHS)" (optional)
      perDay: true when results are already limited to one day of the week
              (each flight then counts once instead of its days per week)
@@ -164,7 +166,7 @@
     }
 
     // Far-flung airports (Piedmont's London flight) that would shrink the main network.
-    function splitOutliers(data) {
+    function splitOutliers(data, keep) {
         const d3 = window.d3, aps = data.airports;
         if (aps.length < 4) return { core: aps, out: [] };
         const c = centroidOf(aps);
@@ -173,7 +175,7 @@
         let acc = 0, R = ds[ds.length - 1].d;
         for (const p of ds) { acc += p.a.w; if (acc >= OUTLIER.coverShare * W) { R = p.d; break; } }
         const T = Math.max(OUTLIER.radiusMult * R, R + OUTLIER.radiusAdd);
-        const out = ds.filter(p => p.d > T).map(p => p.a);
+        const out = ds.filter(p => p.d > T && !(keep && keep.has(p.a.code))).map(p => p.a);
         if (!out.length || out.length > OUTLIER.maxCount || aps.length - out.length < 2) return { core: aps, out: [] };
         const outSet = new Set(out.map(a => a.code));
         const share = data.routes.reduce((s, r) => s + ((outSet.has(r.a) || outSet.has(r.b)) ? r.w : 0), 0) / (data.total || 1);
@@ -383,7 +385,8 @@
             state.base = base;
             state.input = input;
             state.data = aggregate(input.flights || [], coords, !!input.perDay);
-            state.split = splitOutliers(state.data);
+            state.emph = new Set((input.emphasize || []).filter(c => coords.has(c)));
+            state.split = splitOutliers(state.data, state.emph);
             if (!state.split.out.length) state.full = false;
             fullBtn.hidden = !state.split.out.length;
             colorToggle.hidden = state.data.airlineTotals.size < 2;
@@ -502,13 +505,16 @@
             // airports + labels
             const shownAirports = data.airports.filter(a => !outSet.has(a.code));
             const gDots = gZoom.append('g');
-            const dotSel = gDots.selectAll('circle').data(shownAirports.slice().sort((x, y) => x.w - y.w)).join('circle')
+            const emph = state.emph || new Set();
+            const dotSel = gDots.selectAll('circle').data(shownAirports.slice().sort((x, y) => (emph.has(x.code) - emph.has(y.code)) || (x.w - y.w))).join('circle')
                 .attr('cx', a => P(a)[0]).attr('cy', a => P(a)[1])
-                .attr('fill', INK).attr('stroke', PAPER).attr('stroke-width', 1).attr('vector-effect', 'non-scaling-stroke')
+                .attr('fill', a => emph.has(a.code) ? PAPER : INK).attr('stroke', a => emph.has(a.code) ? INK : PAPER)
+                .attr('stroke-width', a => emph.has(a.code) ? 2.4 : 1).attr('vector-effect', 'non-scaling-stroke')
                 .style('cursor', 'pointer');
-            const ranked = shownAirports.slice().sort((x, y) => y.w - x.w);
+            const ranked = shownAirports.slice().sort((x, y) => (emph.has(y.code) - emph.has(x.code)) || (y.w - x.w));
             const hubCount = Math.min(8, Math.max(1, Math.round(ranked.length * 0.08)));
             const hubSet = new Set(ranked.slice(0, hubCount).map(a => a.code));
+            emph.forEach(c => hubSet.add(c));
             const gLabels = gZoom.append('g');
             const lblSel = gLabels.selectAll('text').data(ranked).join('text')
                 .attr('class', a => 'rm-lbl' + (hubSet.has(a.code) ? ' hub' : ''))
@@ -530,7 +536,7 @@
 
             function sizeMarks() {
                 const k = state.k;
-                dotSel.attr('r', a => rad(a) / Math.sqrt(k) * (state.focus && state.focus !== a.code && !neighbors.has(a.code) ? 0.8 : 1));
+                dotSel.attr('r', a => (emph.has(a.code) ? Math.max(rad(a), 4.5) : rad(a)) / Math.sqrt(k) * (state.focus && state.focus !== a.code && !neighbors.has(a.code) ? 0.8 : 1));
                 lblSel.attr('font-size', a => (hubSet.has(a.code) ? 11.5 : 9.5) / k).attr('stroke-width', 3 / k);
                 arrowGroups.forEach(g => {
                     g.headSel.attr('transform', `translate(${g.anchor[0]},${g.anchor[1]}) rotate(${g.angle * 180 / Math.PI}) scale(${1 / k})`);
@@ -575,7 +581,8 @@
                         { x: sx - wTxt / 2, y: sy + r, anchor: 'middle', dx: 0, dy: r + fs }
                     ];
                     const inside = tr => tr.x >= 2 && tr.x + wTxt <= W - 2 && tr.y >= 2 && tr.y + hTxt <= H - 2;
-                    const fit = tries.find(tr => inside(tr) && !overlaps({ x: tr.x, y: tr.y, w: wTxt, h: hTxt }));
+                    let fit = tries.find(tr => inside(tr) && !overlaps({ x: tr.x, y: tr.y, w: wTxt, h: hTxt }));
+                    if (!fit && emph.has(a.code)) fit = tries.find(inside) || tries[0];   // featured airports always labeled
                     if (!fit) { el.attr('display', 'none'); return; }
                     placed.push({ x: fit.x, y: fit.y, w: wTxt, h: hTxt });
                     el.attr('display', null).attr('text-anchor', fit.anchor)
