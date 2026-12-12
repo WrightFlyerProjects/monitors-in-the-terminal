@@ -267,6 +267,20 @@
     const SUPABASE_URL = "https://monitors-proxy.sam-skardon.workers.dev";
     const HEADERS = {};
     const MIN_LAYOVER = 35, MAX_LAYOVER = 240, FWD_WINDOW = 240;
+    // Same rule as the Itinerary Finder: if either flight is long-haul (≥ 3,000 km),
+    // the connection may wait up to 8 hours.
+    const LONG_HAUL_KM = 3000, MAX_LAYOVER_LONG_HAUL = 480;
+    let airportCoords = null;
+    const coordsReady = (window.RouteMap ? RouteMap.loadCoords(SUPABASE_URL) : Promise.reject())
+        .then(m => { airportCoords = m; }).catch(() => { airportCoords = null; });
+    function legKm(f){
+        if(f._km!==undefined) return f._km;
+        const a=airportCoords&&airportCoords.get(f.origin_code), b=airportCoords&&airportCoords.get(f.dest_code);
+        if(!a||!b) return (f._km=null);
+        const r=Math.PI/180, h=Math.sin((b[1]-a[1])*r/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin((b[0]-a[0])*r/2)**2;
+        return (f._km=2*6371*Math.asin(Math.min(1,Math.sqrt(h))));
+    }
+    function maxLayoverFor(a,b){ return (legKm(a)>=LONG_HAUL_KM||legKm(b)>=LONG_HAUL_KM) ? MAX_LAYOVER_LONG_HAUL : MAX_LAYOVER; }
     const DAY_LABELS = {ANY:'Any day',Mo:'Mon',Tu:'Tue',We:'Wed',Th:'Thu',Fr:'Fri',Sa:'Sat',Su:'Sun'};
 
     const modeBtns = Array.from(document.querySelectorAll('.mode-btn'));
@@ -484,6 +498,7 @@
                 loadSeasonAffiliations(year, signal)
             ]);
             rawOutboundPool=outData;
+            await coordsReady;
             inboundMatches=inData.sort((a,b)=>(timeToMinutes(a.depart)??9999)-(timeToMinutes(b.depart)??9999));
             connHub=hub;
             if(!inboundMatches.length){ pendingLink=null; inboundSelector.innerHTML='<p class="status-msg">No inbound flights found for that route and year.</p>'; return; }
@@ -532,7 +547,7 @@
             const outDep=timeToMinutes(out.depart);
             if(outDep===null||inArr===null) return;
             const layover=calcLayover(inArr,outDep);
-            if(layover===null||layover<MIN_LAYOVER||layover>MAX_LAYOVER) return;
+            if(layover===null||layover<MIN_LAYOVER||layover>maxLayoverFor(inFlight,out)) return;
             const layoverNextDay = crossesMidnight(inArr, outDep);
             const outDays = operatingDays(out.days);
             if(!startDays.some(d=>outDays.includes(rotateDay(d, inOvernight + layoverNextDay)))) return;
@@ -544,7 +559,7 @@
         activeCfg={ title:'Onward Connections', placeLabel:'Destination', sub:`${connHub} \u00b7 ${inFlight.airline_name||''} ${inFlight.flight||''} arrives ${formatTime(inFlight.arrive)}`, showConn:true,
             inAirline: inFlight.airline_name || 'this airline',
             yoursNote: yoursOnBoard.length ? `Your connections: ${yoursOnBoard.join(', ')}.` : '',
-            note:'Connections depart 35 minutes to 4 hours after your inbound arrives.', emptyMsg:'No valid connections from this flight.',
+            note:'Connections depart 35 minutes to 4 hours after your inbound arrives (up to 8 hours when either flight is long-haul).', emptyMsg:'No valid connections from this flight.',
             map: { title: `Onward connections \u00b7 ${(cfHubPicker.selection&&cfHubPicker.selection.label)||connHub}`,
                    sub: [`${inFlight.airline_name||''} ${inFlight.flight||''} from ${inFlight.origin_code}`, selLabel(cfYear), dayVal!=='ANY'?`${DAY_NAMES[dayVal]}s`:''].filter(Boolean).join(' \u00b7 '),
                    emphasize: [inFlight.dest_code, inFlight.origin_code], extra: [inFlight], day: dayVal!=='ANY'?dayVal:'' } };

@@ -513,6 +513,16 @@
     const INTERLINE_MIN_LAYOVER = 60;
     const INTERLINE_LABEL = 'Interline';
     const INTERLINE_BUILD_CAP = 5000;   // safety valve on 2-stop interline combinations
+    // Thin-route top-up: when a route has fewer than THIN_ROUTE_TARGET non-stop / 1-stop
+    // options, the fastest 2-stop routings (one per first flight) fill it up to that many.
+    const THIN_ROUTE_TARGET = 10;
+    // Circuity = miles flown ÷ straight-line miles, origin to destination. 2-stops beyond
+    // this are dropped as absurd (BOS–ORD–DEN–MIA is ~2.8). Short trips get more slack,
+    // since any hub is a big detour proportionally.
+    const CIRCUITY_MAX = 2.0, CIRCUITY_MAX_SHORT = 2.5, SHORT_TRIP_KM = 800;
+    // Long-haul connections (either flight ≥ LONG_HAUL_KM) may wait up to 8 hours, since
+    // thin international schedules often meant a morning arrival and an evening departure.
+    const LONG_HAUL_KM = 3000, MAX_LAYOVER_LONG_HAUL = 480;
 
     const form             = document.getElementById('connectionForm');
     const searchBtn        = document.getElementById('searchBtn');
@@ -864,7 +874,7 @@
                 const l2Dep = timeToMinutes(l2.depart), l2Arr = timeToMinutes(l2.arrive);
                 if (l2Dep === null || l2Arr === null) return;
                 const layover = calcLayover(l1Arr, l2Dep), cont = isContinuationLeg(l1, l2);
-                if (layover === null || layover > MAX_LAYOVER) return;
+                if (layover === null || layover > maxLayoverFor(l1, l2)) return;
                 if (!cont && layover < (aff ? MIN_LAYOVER : INTERLINE_MIN_LAYOVER)) return;
                 const offsetIntoLeg2 = legCrossesMidnight(l1Dep, l1Arr) + layoverCrossesMidnight(l1Arr, l2Dep);
                 const valid = leg1ValidDays.filter(d => operatingDays(l2.days).includes(rotateDay(d, offsetIntoLeg2)));
@@ -908,7 +918,7 @@
                 const l2Dep = timeToMinutes(l2.depart), l2Arr = timeToMinutes(l2.arrive);
                 if (l2Dep === null || l2Arr === null) return;
                 const layover1 = calcLayover(l1Arr, l2Dep), cont1 = isContinuationLeg(l1, l2);
-                if (layover1 === null || layover1 > MAX_LAYOVER) return;
+                if (layover1 === null || layover1 > maxLayoverFor(l1, l2)) return;
                 if (!cont1 && layover1 < (aff1 ? MIN_LAYOVER : INTERLINE_MIN_LAYOVER)) return;
                 const offsetIntoLeg2 = legCrossesMidnight(l1Dep, l1Arr) + layoverCrossesMidnight(l1Arr, l2Dep);
                 const valid2 = leg1ValidDays.filter(d => operatingDays(l2.days).includes(rotateDay(d, offsetIntoLeg2)));
@@ -920,7 +930,7 @@
                     const l3Dep = timeToMinutes(l3.depart), l3Arr = timeToMinutes(l3.arrive);
                     if (l3Dep === null || l3Arr === null) return;
                     const layover2 = calcLayover(l2Arr, l3Dep), cont2 = isContinuationLeg(l2, l3);
-                    if (layover2 === null || layover2 > MAX_LAYOVER) return;
+                    if (layover2 === null || layover2 > maxLayoverFor(l2, l3)) return;
                     if (!cont2 && layover2 < (aff2 ? MIN_LAYOVER : INTERLINE_MIN_LAYOVER)) return;
                     const offsetIntoLeg3 = legCrossesMidnight(l2Dep, l2Arr) + layoverCrossesMidnight(l2Arr, l3Dep);
                     const valid = valid2.filter(d => operatingDays(l3.days).includes(rotateDay(d, offsetIntoLeg2 + offsetIntoLeg3)));
@@ -949,6 +959,59 @@
         return { live: [...live].sort((a, b) => a.localeCompare(b)), deeper: [...deeper].sort((a, b) => a.localeCompare(b)) };
     }
 
+    // ── Circuity (uses airport coordinates; loaded once, shared with the map) ──
+    let airportCoords = null;
+    const coordsReady = (window.RouteMap ? RouteMap.loadCoords(SUPABASE_URL) : Promise.reject())
+        .then(m => { airportCoords = m; }).catch(() => { airportCoords = null; });   // no coordinates -> no circuity check
+    function gcKm(a, b) {
+        const r = Math.PI / 180, la1 = a[1] * r, la2 = b[1] * r, dla = la2 - la1, dlo = (b[0] - a[0]) * r;
+        const h = Math.sin(dla / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dlo / 2) ** 2;
+        return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+    }
+    function circuityOk(conn) {
+        if (!airportCoords) return true;
+        const legs = [conn.leg1, conn.leg2, conn.leg3].filter(Boolean);
+        const pts = [legs[0].origin_code, ...legs.map(l => l.dest_code)].map(c => airportCoords.get(c));
+        if (pts.some(p => !p)) return true;   // an airport without coordinates: don't block the routing
+        const direct = gcKm(pts[0], pts[pts.length - 1]);
+        if (direct < 1) return true;
+        let flown = 0;
+        for (let i = 1; i < pts.length; i++) flown += gcKm(pts[i - 1], pts[i]);
+        return flown / direct <= (direct < SHORT_TRIP_KM ? CIRCUITY_MAX_SHORT : CIRCUITY_MAX);
+    }
+    function legKm(l) {
+        if (l._km !== undefined) return l._km;
+        const a = airportCoords && airportCoords.get(l.origin_code), b = airportCoords && airportCoords.get(l.dest_code);
+        return (l._km = (a && b) ? gcKm(a, b) : null);
+    }
+    function maxLayoverFor(a, b) {
+        return (legKm(a) >= LONG_HAUL_KM || legKm(b) >= LONG_HAUL_KM) ? MAX_LAYOVER_LONG_HAUL : MAX_LAYOVER;
+    }
+    async function buildQualifiedTwoStops(scope) {
+        await coordsReady;
+        return buildTwoStops(legPools.leg1, middleByHubA, legPools.leg2, scope).filter(circuityOk);
+    }
+
+    // Which 2-stops a thin route shows by default: the fastest per first flight, enough
+    // to bring the total to THIN_ROUTE_TARGET. The rest stay in the pool as a reserve that
+    // filters and "show all" draw from.
+    const legKey = l => l.id != null ? 'id' + l.id : `${l.airline_name}#${l.flight}#${l.origin_code}#${l.depart}`;
+    function shallowCount() { return masterConnectionsPool.filter(r => !r.isTwoStop && !isContinuationLeg(r.leg1, r.leg2)).length; }
+    function pickTwoStops() {
+        const twos = masterConnectionsPool.filter(c => c.isTwoStop).sort((a, b) => a.totalTravelMinutes - b.totalTravelMinutes);
+        twos.forEach(c => { c.topPick = false; });
+        let need = Math.max(0, THIN_ROUTE_TARGET - shallowCount());
+        const usedFirst = new Set();
+        for (const c of twos) {
+            if (need <= 0) break;
+            const k = legKey(c.leg1);
+            if (usedFirst.has(k)) continue;
+            usedFirst.add(k); c.topPick = true; need--;
+        }
+        twoStopTotal = twos.length;
+        twoStopShown = twos.filter(c => c.topPick).length;
+    }
+
     // ── Per-search state ───────────────────────────────────────────────────
     let legPools = { direct: [], leg1: [], leg2: [], originCodes: new Set() };
     let middleByHubA = {};
@@ -960,6 +1023,8 @@
     let activeDay = null;       // day code, or null = Any
     let deepenInProgress = false;
     let interlineMode = false;  // true once the user asks to include unaffiliated-carrier connections
+    let thinRoute = false;      // fewer than THIN_ROUTE_TARGET non-stop/1-stop options: 2-stops topped up
+    let showAllTwoStops = false, twoStopTotal = 0, twoStopShown = 0;
     let currentSeason = null;
     let currentSignal = null;
 
@@ -1012,7 +1077,7 @@
         try {
             await ensureMiddles();
             const scope = activeAirline ? { carriers: carriersForLabel(activeAirline, carrierUniverse) } : {};
-            mergeIntoPool(buildTwoStops(legPools.leg1, middleByHubA, legPools.leg2, scope));
+            mergeIntoPool(await buildQualifiedTwoStops(scope));
             twoStopScopesBuilt.add(buildScopeKey());
             if (!activeAirline) allTwoStopsBuilt = true;   // built the whole tier
             sortPool(sortSelect.value || 'totalTime');
@@ -1037,7 +1102,9 @@
     function computeFiltered() {
         const depAfter = htmlTimeToMinutes(depMinInput.value), depBefore = htmlTimeToMinutes(depMaxInput.value);
         const arrAfter = htmlTimeToMinutes(arrMinInput.value), arrBefore = htmlTimeToMinutes(arrMaxInput.value);
+        const filtering = activeAirline || activeDay || timeFiltersActive();
         return masterConnectionsPool.filter(conn => {
+            if (thinRoute && conn.isTwoStop && !conn.topPick && !showAllTwoStops && !filtering) return false;
             if (activeAirline && conn.parent !== activeAirline) return false;
             if (activeDay && !(conn.validDepartDays || []).includes(activeDay)) return false;
             const dep = timeToMinutes(conn.leg1.depart);
@@ -1098,6 +1165,11 @@
         }
 
         let html = `<div class="results-count results-head"><span>Results: ${displayed.length}${isTwoStopOnly ? noticeHtml : ''}</span><button type="button" class="map-btn" data-map>${mapOpen ? 'Hide map' : '&#9992;&nbsp;Map these results'}</button></div>${!isTwoStopOnly && wasCapped ? noticeHtml : ''}`;
+        if (thinRoute && twoStopTotal > twoStopShown && !(activeAirline || activeDay || timeFiltersActive())) {
+            html += showAllTwoStops
+                ? `<div class="interline-inline">Showing all ${twoStopTotal} two-stop routings. <button type="button" class="interline-link" data-twostops="fewer">Show only the fastest &rarr;</button></div>`
+                : `<div class="interline-inline">Few non-stop or one-stop options on this route, so the ${twoStopShown} fastest two-stop routing${twoStopShown === 1 ? ' is' : 's are'} included (one per first flight). <button type="button" class="interline-link" data-twostops="all">Show all ${twoStopTotal} two-stop routings &rarr;</button></div>`;
+        }
         if (!interlineMode && isTwoStopOnly) {
             html += `<div class="interline-inline">Only 2-stop routings on affiliated airlines. <button type="button" class="interline-link" data-interline>Check for connections among non-affiliated carriers &rarr;</button></div>`;
         }
@@ -1257,10 +1329,11 @@
         resultsContainer.innerHTML = '<p class="status-msg">Checking connections among non-affiliated carriers&hellip;</p>';
         try {
             mergeIntoPool(buildOneStops(legPools.leg1, legPools.leg2, { interline: true }));
-            const genuine = masterConnectionsPool.filter(r => !r.isTwoStop && !isContinuationLeg(r.leg1, r.leg2));
-            if (genuine.length === 0) {
+            if (shallowCount() < THIN_ROUTE_TARGET) {
                 await ensureMiddles();
-                mergeIntoPool(buildTwoStops(legPools.leg1, middleByHubA, legPools.leg2, { interline: true }));
+                mergeIntoPool(await buildQualifiedTwoStops({ interline: true }));
+                thinRoute = true;
+                pickTwoStops();
             }
             allTwoStopsBuilt = true;   // the whole tier is built; no airline-scoped deepening in this mode
             sortPool(sortSelect.value || 'totalTime');
@@ -1277,6 +1350,12 @@
         }
     }
     resultsContainer.addEventListener('click', e => { if (e.target.closest('[data-interline]')) runInterline(); });
+    resultsContainer.addEventListener('click', e => {
+        const b = e.target.closest('[data-twostops]');
+        if (!b) return;
+        showAllTwoStops = b.dataset.twostops === 'all';
+        renderResults();
+    });
 
     // ── Search ─────────────────────────────────────────────────────────────
     form.addEventListener('submit', async function (e) {
@@ -1314,6 +1393,7 @@
         middleByHubA = {}; middlesFetched = false; allTwoStopsBuilt = false;
         twoStopScopesBuilt = new Set(); carrierUniverse = new Set();
         activeAirline = null; activeDay = null; interlineMode = false;
+        thinRoute = false; showAllTwoStops = false; twoStopTotal = 0; twoStopShown = 0;
         depMinInput.value = '00:00'; depMaxInput.value = '23:59';
         arrMinInput.value = '00:00'; arrMaxInput.value = '23:59';
         sortSelect.value = 'totalTime';
@@ -1354,17 +1434,20 @@
             resLeg1.forEach(f => carrierUniverse.add(f.airline_name));
             resLeg2.forEach(f => carrierUniverse.add(f.airline_name));
 
+            await coordsReady;   // leg distances decide the long-haul layover allowance
             masterConnectionsPool = [...buildNonStops(resDirect), ...buildOneStops(resLeg1, resLeg2, {})];
 
-            // Cold path: nothing non-stop and no genuine (non-continuation) 1-stop
-            // exists at all — surface 2-stops for the whole route. Bounded, since a
-            // route with zero shallow service is inherently thin.
-            const genuine = masterConnectionsPool.filter(r => !isContinuationLeg(r.leg1, r.leg2));
-            if (genuine.length === 0) {
-                resultsContainer.innerHTML = '<p class="status-msg">No direct or 1-stop service found. Searching 2-stop connections...</p>';
+            // Thin route: fewer than THIN_ROUTE_TARGET non-stop / genuine 1-stop options.
+            // Build the whole 2-stop tier (one targeted query), drop absurd routings by
+            // circuity, and show the fastest one per first flight to fill the route up to
+            // the target. Busy routes skip this and keep deepen-on-demand.
+            if (shallowCount() < THIN_ROUTE_TARGET) {
+                resultsContainer.innerHTML = `<p class="status-msg">${masterConnectionsPool.length ? 'Few' : 'No'} direct or 1-stop options found. Searching 2-stop connections...</p>`;
                 await ensureMiddles();
-                mergeIntoPool(buildTwoStops(resLeg1, middleByHubA, resLeg2, {}));
+                mergeIntoPool(await buildQualifiedTwoStops({}));
                 allTwoStopsBuilt = true; twoStopScopesBuilt.add('ALL');
+                thinRoute = true;
+                pickTwoStops();
             }
 
             sortPool('totalTime');
@@ -1399,6 +1482,7 @@
         sortSelect.value = 'totalTime';
         masterConnectionsPool = [];
         activeAirline = null; activeDay = null; interlineMode = false;
+        thinRoute = false; showAllTwoStops = false; twoStopTotal = 0; twoStopShown = 0;
         filterBar.classList.add('hidden');
         filterBar.classList.remove('open');
         resultsContainer.innerHTML = '';
