@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Admin · Monitors in the Terminal</title>
+<style>
+  :root{
+    --paper:#f6f1e4; --card:#fffdf7; --ink:#2b2a26; --ink-2:#6b675d; --rule:#ddd4bf; --rule-2:#eee7d6;
+    --accent:#a6461f; --accent-soft:#f3dccd; --ok:#2f6b3f; --ok-soft:#dcebdc; --warn:#9a6a00; --warn-soft:#f7ebc8;
+    --primary:#2b2a26; --affil:#7a7466;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--paper)}
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{cursor:pointer}
+  .hidden{display:none!important}
+
+  /* top bar */
+  .top{display:flex;align-items:center;gap:18px;padding:10px 18px;background:var(--ink);color:#f6f1e4;position:sticky;top:0;z-index:20}
+  .brand{font-weight:600;letter-spacing:.3px;white-space:nowrap}
+  .brand small{font-weight:400;opacity:.7;margin-left:6px}
+  .tabs{display:flex;gap:2px;flex:1;flex-wrap:wrap}
+  .tab{background:none;border:0;color:#d8d1bd;padding:6px 12px;border-radius:4px}
+  .tab:hover{background:#3d3b35;color:#fff}
+  .tab.on{background:#f6f1e4;color:var(--ink)}
+  .who{font-size:12px;opacity:.8;white-space:nowrap}
+  .who button{margin-left:8px;background:none;border:1px solid #6b675d;color:#f6f1e4;border-radius:4px;padding:3px 8px}
+
+  /* sign in */
+  .signin{max-width:340px;margin:12vh auto;background:var(--card);border:1px solid var(--rule);border-radius:8px;padding:26px}
+  .signin h1{font-size:17px;margin:0 0 4px}
+  .signin p{color:var(--ink-2);margin:0 0 18px}
+  .signin label{display:block;font-size:12px;color:var(--ink-2);margin:12px 0 4px}
+  .signin input{width:100%;padding:8px 10px;border:1px solid var(--rule);border-radius:5px;background:#fff}
+  .signin button{margin-top:18px;width:100%;padding:9px;border:0;border-radius:5px;background:var(--ink);color:#fff;font-weight:600}
+  .err{color:var(--accent);margin-top:12px;min-height:1em}
+
+  main{padding:16px 18px 60px}
+  .btn{background:var(--card);border:1px solid var(--rule);border-radius:5px;padding:5px 10px}
+  .btn:hover{border-color:var(--ink-2)}
+  .btn.dark{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .btn.danger{color:var(--accent)}
+  .btn.small{padding:2px 7px;font-size:12px}
+  input.field,select.field{padding:5px 8px;border:1px solid var(--rule);border-radius:5px;background:#fff}
+  h2{font-size:16px;margin:0}
+  .muted{color:var(--ink-2)}
+  .pill{display:inline-block;font-size:11px;padding:0 6px;border-radius:9px;line-height:17px}
+  .pill.warn{background:var(--warn-soft);color:var(--warn)}
+  .pill.ok{background:var(--ok-soft);color:var(--ok)}
+
+  /* families layout */
+  .fam-layout{display:grid;grid-template-columns:290px 1fr;gap:16px;align-items:start}
+  .side{background:var(--card);border:1px solid var(--rule);border-radius:8px;position:sticky;top:62px;max-height:calc(100vh - 80px);display:flex;flex-direction:column}
+  .side-head{padding:10px;border-bottom:1px solid var(--rule);display:flex;flex-direction:column;gap:7px}
+  .side-head .row{display:flex;gap:6px}
+  .side-head input{flex:1;min-width:0}
+  .fam-list{overflow:auto;flex:1}
+  .fam-item{padding:7px 10px;border-bottom:1px solid var(--rule-2);cursor:pointer}
+  .fam-item:hover{background:#faf6ea}
+  .fam-item.on{background:var(--accent-soft)}
+  .fam-item .nm{font-weight:600;display:flex;justify-content:space-between;gap:6px}
+  .fam-item .sub{font-size:11px;color:var(--ink-2)}
+  .detail{background:var(--card);border:1px solid var(--rule);border-radius:8px;padding:16px 18px;min-height:300px}
+  .detail-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:6px}
+  .name-input{font-size:18px;font-weight:600;border:1px solid transparent;border-radius:5px;padding:2px 6px;margin-left:-7px;background:transparent;width:100%;max-width:460px}
+  .name-input:hover,.name-input:focus{border-color:var(--rule);background:#fff}
+  .fid{font-size:11px;color:var(--ink-2);margin:0 0 10px}
+  textarea.notes{width:100%;min-height:34px;border:1px solid var(--rule);border-radius:5px;padding:6px 8px;background:#fff;resize:vertical}
+  .section{margin-top:20px}
+  .section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+  .section-head h3{font-size:13px;text-transform:uppercase;letter-spacing:.6px;margin:0;color:var(--ink-2)}
+  .adder{display:flex;gap:6px;align-items:center}
+  .adder input{width:240px}
+
+  /* grids */
+  table.grid{border-collapse:separate;border-spacing:0;width:100%}
+  .grid th,.grid td{border-bottom:1px solid var(--rule-2);padding:0;text-align:center}
+  .grid th{font-size:11px;font-weight:600;color:var(--ink-2);padding:5px 4px;background:var(--card);position:sticky;top:0}
+  .grid th.rowh,.grid td.rowh{text-align:left;padding:5px 8px;white-space:nowrap}
+  .grid td.rowh{font-weight:500}
+  .grid td.rowh .sub{font-size:11px;color:var(--ink-2);font-weight:400}
+  .grid tr.foot td{background:#faf6ea;font-size:11px;color:var(--ink-2)}
+  .cell{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;min-width:64px;height:34px;border:0;background:none;border-left:1px solid var(--rule-2)}
+  .cell:hover{background:#f4eedd}
+  .cell .n{font-size:10px;color:var(--ink-2)}
+  .cell.noflt{opacity:.45}
+  .role{font-size:11px;font-weight:700;width:20px;height:20px;line-height:20px;border-radius:50%;display:inline-block}
+  .role.P{background:var(--primary);color:#fff}
+  .role.A{border:1.5px solid var(--affil);color:var(--affil);line-height:17px}
+  .role.X{border:1.5px dashed #c9bfa6;color:#b5aa90;line-height:17px;font-weight:400}
+  .tick{width:22px;height:22px;border-radius:4px;border:1.5px solid #d3c9b1;display:inline-flex;align-items:center;justify-content:center;font-weight:700;color:#fff}
+  .tick.on{background:var(--ok);border-color:var(--ok)}
+  .gap{color:var(--warn);font-weight:600}
+  .copy-prev{display:block;margin:3px auto 0;font-size:10px;padding:0 5px;border:1px solid var(--rule);border-radius:3px;background:#fff;color:var(--ink-2)}
+  .copy-prev:hover{border-color:var(--ink-2);color:var(--ink)}
+  .grid td.rowh a{color:var(--ink);text-decoration:none;border-bottom:1px dotted var(--ink-2)}
+  .grid td.rowh a:hover{color:var(--accent);border-color:var(--accent)}
+  .rev{display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:11px}
+  .empty{padding:18px;color:var(--ink-2);text-align:center}
+
+  /* overview matrix */
+  .ov-controls{display:flex;gap:14px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+  .matrix-wrap{overflow:auto;max-height:calc(100vh - 150px);background:var(--card);border:1px solid var(--rule);border-radius:8px}
+  table.matrix{border-collapse:separate;border-spacing:0}
+  .matrix th,.matrix td{padding:0;border-right:1px solid var(--rule-2);border-bottom:1px solid var(--rule-2)}
+  .matrix thead th{position:sticky;top:0;background:var(--card);z-index:2;height:150px;vertical-align:bottom}
+  .matrix thead th div{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;font-weight:500;padding:6px 0;white-space:nowrap;max-height:146px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;margin:0 auto}
+  .matrix thead th.corner{left:0;z-index:3}
+  .matrix th.rh{position:sticky;left:0;background:var(--card);z-index:1;text-align:left;font-size:11px;font-weight:500;padding:0 8px;white-space:nowrap;cursor:pointer}
+  .matrix th.rh:hover,.matrix thead th div:hover{color:var(--accent)}
+  .mc{width:22px;height:22px;display:block;border:0;background:none;padding:0}
+  .mc:hover{background:var(--accent-soft)}
+  .mc.on{background:var(--ok)}
+  .mc.on:hover{background:#245432}
+  .mc.self{background:repeating-linear-gradient(45deg,#eee7d6,#eee7d6 3px,#f8f4e8 3px,#f8f4e8 6px);cursor:default}
+  .matrix tr:hover th.rh{background:var(--accent-soft)}
+  .matrix td.hl{background:#fbf3e6}
+
+  /* independent + log */
+  .panel{background:var(--card);border:1px solid var(--rule);border-radius:8px}
+  .panel-head{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--rule);flex-wrap:wrap}
+  table.list{border-collapse:collapse;width:100%}
+  .list th,.list td{padding:6px 10px;border-bottom:1px solid var(--rule-2);text-align:left;vertical-align:middle}
+  .list th{font-size:11px;color:var(--ink-2);font-weight:600;background:#faf6ea;position:sticky;top:50px}
+  .list td.num,.list th.num{text-align:right;font-variant-numeric:tabular-nums;width:64px}
+  .list td.num.infam{color:#b5aa90}
+  .list td.num.infam::after{content:" ·";color:#b5aa90}
+  .list .acts{white-space:nowrap;text-align:right}
+
+  /* menu, toast */
+  .menu{position:absolute;z-index:50;background:#fff;border:1px solid var(--rule);border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.12);padding:4px;min-width:200px}
+  .menu .mh{font-size:11px;color:var(--ink-2);padding:4px 8px 6px;border-bottom:1px solid var(--rule-2);margin-bottom:3px}
+  .menu button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:0;padding:6px 8px;border-radius:4px}
+  .menu button:hover{background:#f4eedd}
+  .menu button.cur{font-weight:600}
+  .menu button.cur::after{content:"✓";margin-left:auto;color:var(--ok)}
+  .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 14px;border-radius:6px;font-size:12px;z-index:60;max-width:80vw}
+  .toast.bad{background:var(--accent)}
+  .busy{position:fixed;top:12px;right:14px;z-index:30;font-size:11px;color:#f6f1e4;opacity:.8}
+
+  @media (max-width:860px){ .fam-layout{grid-template-columns:1fr} .side{position:static;max-height:340px} }
+</style>
+</head>
+<body>
+
+<!-- Sign in -->
+<div id="signin" class="signin hidden">
+  <h1>Monitors in the Terminal</h1>
+  <p>Admin sign-in</p>
+  <form id="signinForm">
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+    <div class="err" id="signinErr"></div>
+  </form>
+</div>
+
+<!-- App -->
+<div id="app" class="hidden">
+  <div class="top">
+    <div class="brand">Monitors in the Terminal <small>Admin</small></div>
+    <nav class="tabs">
+      <button class="tab on" data-tab="families">Families</button>
+      <button class="tab" data-tab="overview">Year overview</button>
+      <button class="tab" data-tab="independent">Independent brands</button>
+      <button class="tab" data-tab="log">Change log</button>
+    </nav>
+    <div class="who"><span id="whoEmail"></span><button id="signOut">Sign out</button></div>
+  </div>
+  <div class="busy hidden" id="busy">Saving…</div>
+
+  <main>
+    <!-- Families -->
+    <section id="tab-families">
+      <div class="fam-layout">
+        <aside class="side">
+          <div class="side-head">
+            <div class="row"><input class="field" id="famSearch" placeholder="Search families or brands"><button class="btn dark" id="newFamily">+ New</button></div>
+            <div class="row">
+              <select class="field" id="famFilter" style="flex:1">
+                <option value="all">All families</option>
+                <option value="review">Not fully reviewed</option>
+                <option value="gaps">Seasons with no primary</option>
+              </select>
+            </div>
+            <div class="muted" id="famCount" style="font-size:11px"></div>
+          </div>
+          <div class="fam-list" id="famList"></div>
+        </aside>
+        <div class="detail" id="famDetail"><div class="empty">Pick a family on the left.</div></div>
+      </div>
+    </section>
+
+    <!-- Year overview -->
+    <section id="tab-overview" class="hidden">
+      <div class="ov-controls">
+        <label>Season <select class="field" id="ovSeason"></select></label>
+        <label><input type="checkbox" id="ovOnlyPartnered"> Only families with partners this season</label>
+        <span class="muted" id="ovStats"></span>
+      </div>
+      <div class="matrix-wrap" id="ovWrap"></div>
+      <p class="muted" style="margin-top:8px">Click a square to add or remove a partnership for this season. Click a name to open the family.</p>
+    </section>
+
+    <!-- Independent brands -->
+    <section id="tab-independent" class="hidden">
+      <div class="panel">
+        <div class="panel-head">
+          <label>Season <select class="field" id="indSeason"></select></label>
+          <input class="field" id="indSearch" placeholder="Search brands" style="width:220px">
+          <span class="muted" id="indStats"></span>
+        </div>
+        <div id="indBody"></div>
+      </div>
+    </section>
+
+    <!-- Change log -->
+    <section id="tab-log" class="hidden">
+      <div class="panel">
+        <div class="panel-head"><strong>Recent changes</strong><span class="muted">Newest first. Undo reverses one change (or one family deletion with everything it removed).</span><button class="btn small" id="logReload" style="margin-left:auto">Refresh</button></div>
+        <div id="logBody"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<datalist id="brandOptions"></datalist>
+<datalist id="familyOptions"></datalist>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
+<script>
+/* ─── Configuration: paste your project's values here ───────────────────────
+   Supabase dashboard → Project Settings → API (or "API Keys"):
+   SUPABASE_URL  = the Project URL, e.g. https://abcdefghijkl.supabase.co
+   SUPABASE_KEY  = the anon / publishable key (safe in a page once row-level
+                   security is on, which the setup script did). Never the
+                   service_role / secret key.                                  */
+const SUPABASE_URL = 'https://YOUR-PROJECT-REF.supabase.co';
+const SUPABASE_KEY = 'YOUR-ANON-OR-PUBLISHABLE-KEY';
+/* ────────────────────────────────────────────────────────────────────────── */
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ─── State ─── */
+const S = {
+  seasons: [],              // [{code, label, short}]
+  dir: new Map(),           // brand -> {season: flights}
+  families: new Map(),      // family_id -> row
+  members: new Map(),       // "brand|season" -> row
+  partners: new Map(),      // unordered "a|b|season" -> row (as stored)
+  reviews: new Set(),       // "family|season"
+  selected: null,
+  pendingPartners: new Map(), // family -> Set of partner families added this session (rows with no ticks yet)
+  pendingBrands: new Map(),   // family -> Set of brands added this session with no rows
+};
+const mKey = (b, s) => b + '|' + s;
+const pKey = (a, b, s) => (a < b ? a + '|' + b : b + '|' + a) + '|' + s;
+const seasonLabel = c => (S.seasons.find(s => s.code === c) || {label: c}).label;
+const flights = (b, s) => (S.dir.get(b) || {})[s] || 0;
+
+/* ─── UI helpers ─── */
+let toastTimer;
+function toast(msg, bad) {
+  let t = document.querySelector('.toast');
+  if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.classList.toggle('bad', !!bad); t.style.display = 'block';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = 'none', bad ? 6000 : 2500);
+}
+let busyCount = 0;
+function busy(on) { busyCount += on ? 1 : -1; $('busy').classList.toggle('hidden', busyCount <= 0); }
+async function run(promise, okMsg) {
+  busy(true);
+  try {
+    const { data, error } = await promise;
+    if (error) { toast('Not saved: ' + (error.message || error.code), true); return { error }; }
+    if (okMsg) toast(okMsg);
+    return { data };
+  } catch (e) { toast('Not saved: ' + e.message, true); return { error: e }; }
+  finally { busy(false); }
+}
+function closeMenu() { document.querySelectorAll('.menu').forEach(m => m.remove()); }
+document.addEventListener('click', e => { if (!e.target.closest('.menu') && !e.target.closest('[data-menu]')) closeMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+function openMenu(anchor, header, items) {
+  closeMenu();
+  const m = document.createElement('div'); m.className = 'menu';
+  m.innerHTML = (header ? `<div class="mh">${header}</div>` : '') +
+    items.map((it, i) => `<button data-i="${i}" class="${it.cur ? 'cur' : ''}">${it.label}</button>`).join('');
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.left = Math.min(window.scrollX + r.left, window.scrollX + innerWidth - m.offsetWidth - 10) + 'px';
+  m.style.top = (window.scrollY + r.bottom + 4) + 'px';
+  m.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; closeMenu(); items[+b.dataset.i].act(); });
+}
+
+/* ─── Derived ─── */
+function famRows(fid) { return [...S.members.values()].filter(m => m.family_id === fid); }
+function primaryOf(fid, s) { const r = [...S.members.values()].find(m => m.family_id === fid && m.season === s && m.role === 'primary'); return r ? r.airline_name : null; }
+function famName(fid) { const f = S.families.get(fid); return f ? f.family_name : fid; }
+function famDisplay(fid, s) { return primaryOf(fid, s) || famName(fid); }
+function famFlights(fid, s) { return famRows(fid).filter(m => m.season === s).reduce((t, m) => t + flights(m.airline_name, m.season), 0); }
+function famSeasonsFlying(fid) { return S.seasons.map(s => s.code).filter(s => famFlights(fid, s) > 0); }
+function famGaps(fid) { return famSeasonsFlying(fid).filter(s => !primaryOf(fid, s)); }
+function famReviewed(fid) { return famSeasonsFlying(fid).filter(s => S.reviews.has(fid + '|' + s)).length; }
+function partnersOf(fid) {
+  const out = new Map();
+  for (const r of S.partners.values()) {
+    const o = r.family_a === fid ? r.family_b : r.family_b === fid ? r.family_a : null;
+    if (!o) continue;
+    if (!out.has(o)) out.set(o, new Set());
+    out.get(o).add(r.season);
+  }
+  return out;
+}
+function brandsOf(fid) {
+  const set = new Set(famRows(fid).map(m => m.airline_name));
+  (S.pendingBrands.get(fid) || new Set()).forEach(b => set.add(b));
+  return [...set].sort((a, b) => {
+    const pa = famRows(fid).some(m => m.airline_name === a && m.role === 'primary');
+    const pb = famRows(fid).some(m => m.airline_name === b && m.role === 'primary');
+    return (pb - pa) || a.localeCompare(b);
+  });
+}
+function slugify(name) { return name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'family'; }
+
+/* ─── Loading ─── */
+async function fetchAll(table, select, order) {
+  const out = []; const page = 1000;
+  for (let from = 0; ; from += page) {
+    let q = sb.from(table).select(select).range(from, from + page - 1);
+    for (const o of order) q = q.order(o, { ascending: true });
+    const { data, error } = await q;
+    if (error) throw new Error(table + ': ' + error.message);
+    out.push(...data);
+    if (data.length < page) return out;
+  }
+}
+async function loadAll() {
+  busy(true);
+  try {
+    const [seasons, dir, fams, mems, parts, revs] = await Promise.all([
+      fetchAll('seasons', 'season_code,season_label,season_order', ['season_order']),
+      fetchAll('airline_directory', 'airline_name,season_counts', ['airline_name']),
+      fetchAll('airline_families', '*', ['family_id']),
+      fetchAll('airline_family_members', '*', ['airline_name', 'season']),
+      fetchAll('family_partnerships', '*', ['family_a', 'family_b', 'season']),
+      fetchAll('family_season_reviews', 'family_id,season', ['family_id', 'season']),
+    ]);
+    S.seasons = seasons.map(s => ({ code: s.season_code, label: s.season_label, short: (String(s.season_label).match(/\d{4}/) || [s.season_label])[0] }));
+    S.dir = new Map(dir.map(d => [d.airline_name, d.season_counts || {}]));
+    S.families = new Map(fams.map(f => [f.family_id, f]));
+    S.members = new Map(mems.map(m => [mKey(m.airline_name, m.season), m]));
+    S.partners = new Map(parts.map(p => [pKey(p.family_a, p.family_b, p.season), p]));
+    S.reviews = new Set(revs.map(r => r.family_id + '|' + r.season));
+    fillOptions(); fillSeasonSelects();
+  } catch (e) { toast('Could not load data: ' + e.message, true); throw e; }
+  finally { busy(false); }
+}
+function fillOptions() {
+  const brands = new Set([...S.dir.keys(), ...[...S.members.values()].map(m => m.airline_name)]);
+  $('brandOptions').innerHTML = [...brands].sort((a, b) => a.localeCompare(b)).map(b => `<option value="${esc(b)}">`).join('');
+  $('familyOptions').innerHTML = [...S.families.values()].sort((a, b) => a.family_name.localeCompare(b.family_name))
+    .map(f => `<option value="${esc(f.family_name)}">${esc(f.family_id)}</option>`).join('');
+}
+function familyFromInput(v) {
+  v = v.trim(); if (!v) return null;
+  if (S.families.has(v)) return v;
+  const hits = [...S.families.values()].filter(f => f.family_name.toLowerCase() === v.toLowerCase());
+  return hits.length === 1 ? hits[0].family_id : null;
+}
+function fillSeasonSelects() {
+  const opts = S.seasons.map(s => `<option value="${esc(s.code)}">${esc(s.label)}</option>`).join('');
+  for (const id of ['ovSeason', 'indSeason']) {
+    const el = $(id), cur = el.value;
+    el.innerHTML = (id === 'indSeason' ? '<option value="">All seasons</option>' : '') + opts;
+    if (cur && [...el.options].some(o => o.value === cur)) el.value = cur;
+    else if (id === 'ovSeason' && S.seasons.length) el.value = S.seasons[S.seasons.length - 1].code;
+  }
+}
+
+/* ─── Writes ─── */
+async function setRole(brand, season, fid, role) {
+  const cur = S.members.get(mKey(brand, season));
+  if (role === 'none') {
+    if (!cur || cur.family_id !== fid) return;
+    const r = await run(sb.from('airline_family_members').delete().eq('airline_name', brand).eq('season', season));
+    if (!r.error) { S.members.delete(mKey(brand, season)); }
+    return renderAll();
+  }
+  if (cur && cur.family_id === fid && cur.role === role) return;
+  if (cur && cur.family_id !== fid &&
+      !confirm(`${brand} flies for ${famName(cur.family_id)}${cur.role === 'primary' ? ' (as primary)' : ''} in ${seasonLabel(season)}.\n\nMove it to ${famName(fid)} for that season?`)) return;
+  if (role === 'primary') {
+    const p = primaryOf(fid, season);
+    if (p && p !== brand) {
+      if (!confirm(`${p} is the primary for ${seasonLabel(season)}.\n\nMake ${brand} the primary instead? ${p} becomes an affiliate.`)) return;
+      const r = await run(sb.from('airline_family_members').update({ role: 'affiliate' }).eq('airline_name', p).eq('season', season).select());
+      if (r.error) return;
+      S.members.set(mKey(p, season), r.data[0]);
+    }
+  }
+  const q = cur
+    ? sb.from('airline_family_members').update({ family_id: fid, role }).eq('airline_name', brand).eq('season', season).select()
+    : sb.from('airline_family_members').insert({ airline_name: brand, season, family_id: fid, role }).select();
+  const r = await run(q);
+  if (!r.error) S.members.set(mKey(brand, season), r.data[0]);
+  renderAll();
+}
+
+async function addPartnership(a, b, season, quiet) {
+  if (a === b || S.partners.has(pKey(a, b, season))) return true;
+  const [x, y] = a < b ? [a, b] : [b, a];
+  busy(true);
+  try {
+    let { data, error } = await sb.from('family_partnerships').insert({ family_a: x, family_b: y, season }).select();
+    if (error && error.code === '23514') ({ data, error } = await sb.from('family_partnerships').insert({ family_a: y, family_b: x, season }).select());
+    if (error) { toast('Not saved: ' + error.message, true); return false; }
+    S.partners.set(pKey(a, b, season), data[0]);
+    if (!quiet) toast(`${famDisplay(a, season)} + ${famDisplay(b, season)} · ${seasonLabel(season)}`);
+    return true;
+  } finally { busy(false); }
+}
+async function removePartnership(a, b, season) {
+  const row = S.partners.get(pKey(a, b, season)); if (!row) return;
+  const r = await run(sb.from('family_partnerships').delete().eq('family_a', row.family_a).eq('family_b', row.family_b).eq('season', season));
+  if (!r.error) S.partners.delete(pKey(a, b, season));
+}
+async function togglePartnership(a, b, season) {
+  if (S.partners.has(pKey(a, b, season))) await removePartnership(a, b, season);
+  else await addPartnership(a, b, season);
+  renderAll();
+}
+async function toggleReview(fid, season) {
+  const k = fid + '|' + season;
+  const r = S.reviews.has(k)
+    ? await run(sb.from('family_season_reviews').delete().eq('family_id', fid).eq('season', season))
+    : await run(sb.from('family_season_reviews').insert({ family_id: fid, season }));
+  if (!r.error) S.reviews.has(k) ? S.reviews.delete(k) : S.reviews.add(k);
+  renderAll();
+}
+async function createFamily(name, firstBrand) {
+  name = (name || '').trim(); if (!name) return null;
+  let id = slugify(name), n = 2; while (S.families.has(id)) id = slugify(name) + '-' + n++;
+  const r = await run(sb.from('airline_families').insert({ family_id: id, family_name: name }).select(), `Created ${name}`);
+  if (r.error) return null;
+  S.families.set(id, r.data[0]); fillOptions();
+  if (firstBrand) await addBrandToFamily(firstBrand, id, 'primary', true);
+  return id;
+}
+// Add a brand to a family for every season it has flights and isn't in another family.
+async function addBrandToFamily(brand, fid, role = 'affiliate', quiet) {
+  const seasons = S.seasons.map(s => s.code).filter(s => flights(brand, s) > 0);
+  if (!seasons.length) {
+    if (!S.pendingBrands.has(fid)) S.pendingBrands.set(fid, new Set());
+    S.pendingBrands.get(fid).add(brand);
+    toast(`${brand} has no flights in any season; set its seasons by hand.`);
+    return renderAll();
+  }
+  const skipped = [], rows = [];
+  for (const s of seasons) {
+    const cur = S.members.get(mKey(brand, s));
+    if (cur) { if (cur.family_id !== fid) skipped.push(`${S.seasons.find(x => x.code === s).short} (${famName(cur.family_id)})`); continue; }
+    const r = role === 'primary' && primaryOf(fid, s) ? 'affiliate' : role;
+    rows.push({ airline_name: brand, season: s, family_id: fid, role: r });
+  }
+  if (rows.length) {
+    const r = await run(sb.from('airline_family_members').insert(rows).select());
+    if (r.error) return renderAll();
+    r.data.forEach(m => S.members.set(mKey(m.airline_name, m.season), m));
+  }
+  if (!quiet || skipped.length) toast(`${brand}: added for ${rows.length} season${rows.length === 1 ? '' : 's'}` + (skipped.length ? `; skipped ${skipped.join(', ')}` : ''));
+  renderAll();
+}
+async function deleteFamily(fid) {
+  const nm = famRows(fid).length, np = [...partnersOf(fid).values()].reduce((t, s) => t + s.size, 0);
+  if (!confirm(`Delete ${famName(fid)}?\n\nThis also removes its ${nm} membership row(s) and ${np} partnership(s). Its brands become independent. You can undo this from the Change log.`)) return;
+  const r = await run(sb.from('airline_families').delete().eq('family_id', fid), `Deleted ${famName(fid)}`);
+  if (r.error) return;
+  S.selected = null; location.hash = '';
+  await loadAll(); renderAll();
+}
+async function copyPrevSeason(fid, season) {
+  const i = S.seasons.findIndex(s => s.code === season); if (i < 1) return;
+  const prev = S.seasons[i - 1].code;
+  const toAdd = [...partnersOf(fid)].filter(([, ss]) => ss.has(prev) && !ss.has(season)).map(([o]) => o);
+  if (!toAdd.length) return toast(`Nothing to copy: every ${S.seasons[i - 1].short} partner is already ticked for ${S.seasons[i].short}.`);
+  if (!confirm(`Copy ${toAdd.length} partnership(s) from ${seasonLabel(prev)} to ${seasonLabel(season)}?\n\n${toAdd.map(famName).join(', ')}`)) return;
+  let ok = 0; for (const o of toAdd) if (await addPartnership(fid, o, season, true)) ok++;
+  toast(`Copied ${ok} partnership(s) to ${seasonLabel(season)}`); renderAll();
+}
+
+/* ─── Families tab ─── */
+function renderFamList() {
+  const q = $('famSearch').value.trim().toLowerCase(), filt = $('famFilter').value;
+  const fams = [...S.families.values()].filter(f => {
+    if (q && !f.family_name.toLowerCase().includes(q) && !f.family_id.includes(q) &&
+        !brandsOf(f.family_id).some(b => b.toLowerCase().includes(q))) return false;
+    if (filt === 'review') { const fl = famSeasonsFlying(f.family_id).length; return famReviewed(f.family_id) < fl; }
+    if (filt === 'gaps') return famGaps(f.family_id).length > 0;
+    return true;
+  }).sort((a, b) => a.family_name.localeCompare(b.family_name));
+  $('famCount').textContent = `${fams.length} of ${S.families.size} families`;
+  $('famList').innerHTML = fams.map(f => {
+    const fid = f.family_id, nb = brandsOf(fid).length, np = partnersOf(fid).size;
+    const fl = famSeasonsFlying(fid).length, rv = famReviewed(fid), gaps = famGaps(fid).length;
+    return `<div class="fam-item ${S.selected === fid ? 'on' : ''}" data-fid="${esc(fid)}">
+      <div class="nm"><span>${esc(f.family_name)}</span><span>${gaps ? `<span class="pill warn" title="Seasons with no primary">${gaps} gap${gaps > 1 ? 's' : ''}</span> ` : ''}${fl ? `<span class="pill ${rv === fl ? 'ok' : ''}" title="Seasons reviewed">${rv}/${fl}</span>` : ''}</span></div>
+      <div class="sub">${nb} brand${nb === 1 ? '' : 's'} · ${np} partner famil${np === 1 ? 'y' : 'ies'}</div></div>`;
+  }).join('') || '<div class="empty">No families match.</div>';
+}
+function renderFamDetail() {
+  const fid = S.selected, el = $('famDetail');
+  if (!fid || !S.families.has(fid)) { el.innerHTML = '<div class="empty">Pick a family on the left.</div>'; return; }
+  const f = S.families.get(fid), seasons = S.seasons, brands = brandsOf(fid), partners = partnersOf(fid);
+  (S.pendingPartners.get(fid) || new Set()).forEach(o => { if (!partners.has(o) && S.families.has(o)) partners.set(o, new Set()); });
+  const head = seasons.map(s => `<th title="${esc(s.label)}">${esc(s.short)}</th>`).join('');
+
+  const memberRows = brands.map(b => `<tr><td class="rowh">${esc(b)}</td>${seasons.map(s => {
+      const m = S.members.get(mKey(b, s.code)), n = flights(b, s.code);
+      let mark = '<span class="role X">·</span>';
+      if (m && m.family_id === fid) mark = `<span class="role ${m.role === 'primary' ? 'P' : 'A'}">${m.role === 'primary' ? 'P' : 'A'}</span>`;
+      else if (m) mark = `<span class="role X" title="In ${esc(famName(m.family_id))}">↗</span>`;
+      return `<td><button class="cell ${n ? '' : 'noflt'}" data-menu data-brand="${esc(b)}" data-season="${esc(s.code)}" title="${esc(b)} · ${esc(s.label)} · ${n} flights${m && m.family_id !== fid ? ' · in ' + esc(famName(m.family_id)) : ''}">${mark}<span class="n">${n || ''}</span></button></td>`;
+    }).join('')}</tr>`).join('');
+  const gapRow = `<tr class="foot"><td class="rowh">Primary</td>${seasons.map(s => {
+      const flying = famFlights(fid, s.code) > 0, p = primaryOf(fid, s.code);
+      return `<td>${!flying ? '' : p ? esc(p) : '<span class="gap">none</span>'}</td>`; }).join('')}</tr>`;
+  const reviewRow = `<tr class="foot"><td class="rowh">Reviewed</td>${seasons.map(s => {
+      const on = S.reviews.has(fid + '|' + s.code);
+      return `<td><span class="rev" data-review="${esc(s.code)}"><span class="tick ${on ? 'on' : ''}">${on ? '✓' : ''}</span></span></td>`; }).join('')}</tr>`;
+
+  const partnerList = [...partners.keys()].sort((a, b) => famName(a).localeCompare(famName(b)));
+  const partnerHead = seasons.map((s, i) => `<th title="${esc(s.label)}">${esc(s.short)}${i ? `<button class="copy-prev" data-copy="${esc(s.code)}" title="Copy ${esc(seasons[i - 1].label)} partners into ${esc(s.label)}">← copy</button>` : ''}</th>`).join('');
+  const partnerRows = partnerList.map(o => `<tr><td class="rowh"><a href="#family=${encodeURIComponent(o)}" data-open="${esc(o)}">${esc(famName(o))}</a></td>${seasons.map(s => {
+      const on = partners.get(o).has(s.code), dim = !famFlights(fid, s.code) || !famFlights(o, s.code);
+      return `<td><button class="cell ${dim ? 'noflt' : ''}" data-partner="${esc(o)}" data-season="${esc(s.code)}" title="${esc(famDisplay(fid, s.code))} + ${esc(famDisplay(o, s.code))} · ${esc(s.label)}"><span class="tick ${on ? 'on' : ''}">${on ? '✓' : ''}</span></button></td>`;
+    }).join('')}</tr>`).join('');
+
+  el.innerHTML = `
+    <div class="detail-head">
+      <div style="flex:1"><input class="name-input" id="famName" value="${esc(f.family_name)}" aria-label="Family name"><div class="fid">id: ${esc(fid)} · on the site, the family shows as its primary airline's name each season</div></div>
+      <button class="btn danger small" id="famDelete">Delete family</button>
+    </div>
+    <textarea class="notes" id="famNotes" placeholder="Notes (only you see these)">${esc(f.notes || '')}</textarea>
+
+    <div class="section">
+      <div class="section-head"><h3>Brands by season</h3>
+        <div class="adder"><input class="field" id="addBrand" list="brandOptions" placeholder="Add a brand…"><button class="btn small" id="addBrandBtn">Add</button></div></div>
+      <table class="grid"><thead><tr><th class="rowh">Brand</th>${head}</tr></thead>
+        <tbody>${memberRows || `<tr><td class="empty" colspan="${seasons.length + 1}">No brands yet. Add one above.</td></tr>`}${gapRow}${reviewRow}</tbody></table>
+      <p class="muted" style="margin:6px 0 0;font-size:11px">P primary · A affiliate · ↗ in another family that season · small number = flights that season. Click a square to change it.</p>
+    </div>
+
+    <div class="section">
+      <div class="section-head"><h3>Partner families by season</h3>
+        <div class="adder"><input class="field" id="addPartner" list="familyOptions" placeholder="Add a partner family…"><button class="btn small" id="addPartnerBtn">Add</button></div></div>
+      <table class="grid"><thead><tr><th class="rowh">Partner</th>${partnerHead}</tr></thead>
+        <tbody>${partnerRows || `<tr><td class="empty" colspan="${seasons.length + 1}">No partners yet.</td></tr>`}</tbody></table>
+      <p class="muted" style="margin:6px 0 0;font-size:11px">Partnerships apply to every brand in both families that season. Faded squares: one of the two families has no flights that season.</p>
+    </div>`;
+
+  // wire up
+  $('famName').addEventListener('change', async e => {
+    const v = e.target.value.trim(); if (!v || v === f.family_name) { e.target.value = f.family_name; return; }
+    const r = await run(sb.from('airline_families').update({ family_name: v }).eq('family_id', fid).select(), 'Renamed');
+    if (!r.error) { S.families.set(fid, r.data[0]); fillOptions(); } renderAll();
+  });
+  $('famName').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+  $('famNotes').addEventListener('change', async e => {
+    const r = await run(sb.from('airline_families').update({ notes: e.target.value || null }).eq('family_id', fid).select(), 'Notes saved');
+    if (!r.error) S.families.set(fid, r.data[0]);
+  });
+  $('famDelete').onclick = () => deleteFamily(fid);
+  const addB = () => { const v = $('addBrand').value.trim(); if (v) addBrandToFamily(v, fid); };
+  $('addBrandBtn').onclick = addB; $('addBrand').addEventListener('keydown', e => { if (e.key === 'Enter') addB(); });
+  const addP = () => {
+    const o = familyFromInput($('addPartner').value);
+    if (!o) return toast('Pick a family from the list (create it on the left first if it is new).', true);
+    if (o === fid) return toast('A family cannot partner with itself.', true);
+    if (!S.pendingPartners.has(fid)) S.pendingPartners.set(fid, new Set());
+    S.pendingPartners.get(fid).add(o); renderFamDetail();
+  };
+  $('addPartnerBtn').onclick = addP; $('addPartner').addEventListener('keydown', e => { if (e.key === 'Enter') addP(); });
+  el.querySelectorAll('[data-brand]').forEach(btn => btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const b = btn.dataset.brand, s = btn.dataset.season, m = S.members.get(mKey(b, s));
+    const here = m && m.family_id === fid ? m.role : 'none';
+    openMenu(btn, `${esc(b)} · ${esc(seasonLabel(s))}${m && m.family_id !== fid ? `<br>now in ${esc(famName(m.family_id))}` : ''}`, [
+      { label: '<span class="role P">P</span> Primary', cur: here === 'primary', act: () => setRole(b, s, fid, 'primary') },
+      { label: '<span class="role A">A</span> Affiliate', cur: here === 'affiliate', act: () => setRole(b, s, fid, 'affiliate') },
+      { label: '<span class="role X">·</span> Not in this family', cur: here === 'none', act: () => setRole(b, s, fid, 'none') },
+    ]);
+  }));
+  el.querySelectorAll('[data-review]').forEach(x => x.onclick = () => toggleReview(fid, x.dataset.review));
+  el.querySelectorAll('[data-partner]').forEach(x => x.onclick = () => togglePartnership(fid, x.dataset.partner, x.dataset.season));
+  el.querySelectorAll('[data-copy]').forEach(x => x.onclick = () => copyPrevSeason(fid, x.dataset.copy));
+  el.querySelectorAll('[data-open]').forEach(x => x.onclick = e => { e.preventDefault(); selectFamily(x.dataset.open); });
+}
+function selectFamily(fid) {
+  S.selected = fid; history.replaceState(null, '', '#family=' + encodeURIComponent(fid));
+  showTab('families'); renderFamList(); renderFamDetail(); window.scrollTo(0, 0);
+}
+
+/* ─── Year overview ─── */
+function renderOverview() {
+  const s = $('ovSeason').value; if (!s) return;
+  const only = $('ovOnlyPartnered').checked;
+  let fams = [...S.families.keys()].filter(f => famFlights(f, s) > 0 || [...S.partners.values()].some(p => p.season === s && (p.family_a === f || p.family_b === f)));
+  if (only) fams = fams.filter(f => [...S.partners.values()].some(p => p.season === s && (p.family_a === f || p.family_b === f)));
+  fams.sort((a, b) => famDisplay(a, s).localeCompare(famDisplay(b, s)));
+  const nPairs = [...S.partners.values()].filter(p => p.season === s).length;
+  const nRev = fams.filter(f => S.reviews.has(f + '|' + s)).length;
+  $('ovStats').textContent = `${fams.length} families · ${nPairs} partnerships · ${nRev} reviewed for this season`;
+  if (!fams.length) { $('ovWrap').innerHTML = '<div class="empty">No families in this season.</div>'; return; }
+  const head = fams.map((f, j) => `<th data-col="${j}"><div data-open="${esc(f)}" title="${esc(famDisplay(f, s))}">${esc(famDisplay(f, s))}</div></th>`).join('');
+  const rows = fams.map((a, i) => `<tr><th class="rh" data-open="${esc(a)}">${S.reviews.has(a + '|' + s) ? '<span style="color:var(--ok)">✓</span> ' : ''}${esc(famDisplay(a, s))}</th>${fams.map((b, j) => {
+      if (a === b) return `<td><span class="mc self"></span></td>`;
+      const on = S.partners.has(pKey(a, b, s));
+      return `<td data-col="${j}"><button class="mc ${on ? 'on' : ''}" data-a="${esc(a)}" data-b="${esc(b)}" title="${esc(famDisplay(a, s))} + ${esc(famDisplay(b, s))}"></button></td>`;
+    }).join('')}</tr>`).join('');
+  $('ovWrap').innerHTML = `<table class="matrix"><thead><tr><th class="corner"></th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  const wrap = $('ovWrap');
+  wrap.querySelectorAll('.mc[data-a]').forEach(x => x.onclick = async () => { await togglePartnership(x.dataset.a, x.dataset.b, s); });
+  wrap.querySelectorAll('[data-open]').forEach(x => x.onclick = () => selectFamily(x.dataset.open));
+  wrap.addEventListener('mouseover', e => {
+    const td = e.target.closest('td[data-col]'); wrap.querySelectorAll('td.hl').forEach(t => t.classList.remove('hl'));
+    if (td) wrap.querySelectorAll(`td[data-col="${td.dataset.col}"]`).forEach(t => t.classList.add('hl'));
+  });
+}
+
+/* ─── Independent brands ─── */
+function renderIndependent() {
+  const season = $('indSeason').value, q = $('indSearch').value.trim().toLowerCase();
+  const seasons = S.seasons.map(s => s.code);
+  const indepSeasons = b => seasons.filter(s => flights(b, s) > 0 && !S.members.has(mKey(b, s)));
+  let brands = [...S.dir.keys()].filter(b => {
+    const ind = indepSeasons(b); if (!ind.length) return false;
+    if (season && !ind.includes(season)) return false;
+    return !q || b.toLowerCase().includes(q);
+  });
+  const weight = b => season ? flights(b, season) : indepSeasons(b).reduce((t, s) => t + flights(b, s), 0);
+  brands.sort((a, b) => weight(b) - weight(a) || a.localeCompare(b));
+  $('indStats').textContent = `${brands.length} brand${brands.length === 1 ? '' : 's'} not in a family${season ? ' in ' + seasonLabel(season) : ' in at least one season'}. Faded counts with a dot: that season the brand is already in a family.`;
+  const shown = brands.slice(0, 400);
+  $('indBody').innerHTML = `<table class="list"><thead><tr><th>Brand</th>${S.seasons.map(s => `<th class="num" title="${esc(s.label)}">${esc(s.short)}</th>`).join('')}<th></th></tr></thead><tbody>${
+    shown.map(b => `<tr><td>${esc(b)}</td>${seasons.map(s => {
+      const n = flights(b, s), inf = n && S.members.has(mKey(b, s));
+      return `<td class="num ${inf ? 'infam' : ''}" ${inf ? `title="In ${esc(famName(S.members.get(mKey(b, s)).family_id))}"` : ''}>${n || ''}</td>`; }).join('')}
+      <td class="acts"><button class="btn small" data-add="${esc(b)}" data-menu>Add to family…</button> <button class="btn small" data-new="${esc(b)}">New family</button></td></tr>`).join('')
+  }</tbody></table>${brands.length > shown.length ? `<div class="empty">Showing the first ${shown.length}. Search or pick a season to narrow the list.</div>` : ''}${!brands.length ? `<div class="empty">${q || season ? 'No independent brands match.' : 'Every brand with flights is in a family.'}</div>` : ''}`;
+  $('indBody').querySelectorAll('[data-new]').forEach(x => x.onclick = async () => {
+    const b = x.dataset.new, name = prompt(`New family for ${b}. Family name:`, b);
+    if (!name) return;
+    const id = await createFamily(name, b);
+    if (id) renderAll();
+  });
+  $('indBody').querySelectorAll('[data-add]').forEach(x => x.onclick = e => {
+    e.stopPropagation();
+    const b = x.dataset.add;
+    closeMenu();
+    const m = document.createElement('div'); m.className = 'menu';
+    m.innerHTML = `<div class="mh">Add ${esc(b)} as an affiliate of…</div><div style="padding:4px 6px 6px"><input class="field" list="familyOptions" style="width:100%" placeholder="Family name"></div><div style="padding:0 6px 6px;text-align:right"><button class="btn small dark" style="width:auto;display:inline-block">Add</button></div>`;
+    document.body.appendChild(m);
+    const r = x.getBoundingClientRect();
+    m.style.left = (window.scrollX + r.right - 240) + 'px'; m.style.top = (window.scrollY + r.bottom + 4) + 'px'; m.style.width = '240px';
+    const inp = m.querySelector('input'); inp.focus();
+    const go = () => { const fid = familyFromInput(inp.value); if (!fid) return toast('Pick a family from the list.', true); closeMenu(); addBrandToFamily(b, fid, 'affiliate'); };
+    m.querySelector('button').onclick = go; inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') go(); });
+  });
+}
+
+/* ─── Change log ─── */
+const PK = { airline_families: ['family_id'], airline_family_members: ['airline_name', 'season'], family_partnerships: ['family_a', 'family_b', 'season'] };
+let logGroups = [];
+function describe(e) {
+  const o = e.old_row || {}, n = e.new_row || {}, r = n.family_id || n.airline_name ? n : o;
+  const sl = x => seasonLabel(x);
+  if (e.table_name === 'airline_family_members') {
+    if (e.action === 'INSERT') return `${n.airline_name} · ${sl(n.season)}: added to ${famName(n.family_id)} as ${n.role}`;
+    if (e.action === 'DELETE') return `${o.airline_name} · ${sl(o.season)}: removed from ${famName(o.family_id)}`;
+    if (o.family_id !== n.family_id) return `${n.airline_name} · ${sl(n.season)}: moved from ${famName(o.family_id)} to ${famName(n.family_id)} (${n.role})`;
+    return `${n.airline_name} · ${sl(n.season)}: ${o.role} → ${n.role} in ${famName(n.family_id)}`;
+  }
+  if (e.table_name === 'family_partnerships') {
+    const verb = e.action === 'INSERT' ? 'added' : e.action === 'DELETE' ? 'removed' : 'changed';
+    return `Partnership ${verb}: ${famName(r.family_a)} + ${famName(r.family_b)} · ${sl(r.season)}`;
+  }
+  if (e.table_name === 'airline_families') {
+    if (e.action === 'INSERT') return `Family created: ${n.family_name}`;
+    if (e.action === 'DELETE') return `Family deleted: ${o.family_name}`;
+    if (o.family_name !== n.family_name) return `Family renamed: ${o.family_name} → ${n.family_name}`;
+    return `Family notes edited: ${n.family_name}`;
+  }
+  return `${e.table_name} ${e.action}`;
+}
+async function renderLog() {
+  $('logBody').innerHTML = '<div class="empty">Loading…</div>';
+  const { data, error } = await sb.from('admin_change_log').select('*').order('id', { ascending: false }).limit(400);
+  if (error) { $('logBody').innerHTML = `<div class="empty">Could not load the log: ${esc(error.message)}</div>`; return; }
+  // One group per transaction (same timestamp + user): a family deletion and its cascaded rows undo together.
+  logGroups = [];
+  for (const e of data) {
+    const g = logGroups[logGroups.length - 1];
+    if (g && g.key === e.changed_at + '|' + e.changed_by) g.entries.push(e);
+    else logGroups.push({ key: e.changed_at + '|' + e.changed_by, at: e.changed_at, entries: [e] });
+  }
+  if (!logGroups.length) { $('logBody').innerHTML = '<div class="empty">No changes yet. Edits you make here will appear in this list.</div>'; return; }
+  $('logBody').innerHTML = `<table class="list"><thead><tr><th style="width:150px">When</th><th>Change</th><th></th></tr></thead><tbody>${
+    logGroups.map((g, i) => {
+      const main = g.entries.find(e => e.table_name === 'airline_families') || g.entries[0];
+      const more = g.entries.length - 1;
+      return `<tr><td class="muted">${esc(new Date(g.at).toLocaleString())}</td><td>${esc(describe(main))}${more ? ` <span class="muted">(+ ${more} related row${more > 1 ? 's' : ''})</span>` : ''}</td><td class="acts"><button class="btn small" data-undo="${i}">Undo</button></td></tr>`;
+    }).join('')}</tbody></table>`;
+  $('logBody').querySelectorAll('[data-undo]').forEach(x => x.onclick = () => undoGroup(logGroups[+x.dataset.undo]));
+}
+async function undoGroup(g) {
+  const main = g.entries.find(e => e.table_name === 'airline_families') || g.entries[0];
+  if (!confirm(`Undo this change?\n\n${describe(main)}${g.entries.length > 1 ? `\n(and ${g.entries.length - 1} related row(s))` : ''}`)) return;
+  // Order: restore deleted families first; delete newly inserted families last.
+  const prio = e => e.table_name === 'airline_families' ? (e.action === 'DELETE' ? 0 : e.action === 'INSERT' ? 2 : 1) : 1;
+  const entries = [...g.entries].sort((a, b) => prio(a) - prio(b));
+  busy(true);
+  let failed = 0;
+  try {
+    for (const e of entries) {
+      const pk = PK[e.table_name]; if (!pk) continue;
+      const match = (q, row) => { pk.forEach(k => q = q.eq(k, row[k])); return q; };
+      let res;
+      if (e.action === 'INSERT') res = await match(sb.from(e.table_name).delete(), e.new_row);
+      else if (e.action === 'DELETE') res = await sb.from(e.table_name).insert(e.old_row);
+      else res = await match(sb.from(e.table_name).update(e.old_row), e.new_row);
+      if (res.error) { failed++; console.warn('undo failed', e, res.error); }
+    }
+  } finally { busy(false); }
+  toast(failed ? `Undo partly failed (${failed} row(s)); later edits may conflict. Check the family.` : 'Undone', !!failed);
+  await loadAll(); renderAll(); renderLog();
+}
+
+/* ─── Tabs & rendering ─── */
+let currentTab = 'families';
+function showTab(t) {
+  currentTab = t;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  ['families', 'overview', 'independent', 'log'].forEach(x => $('tab-' + x).classList.toggle('hidden', x !== t));
+  if (t === 'log') renderLog(); else renderAll();
+}
+function renderAll() {
+  closeMenu();
+  if (currentTab === 'families') { renderFamList(); renderFamDetail(); }
+  if (currentTab === 'overview') renderOverview();
+  if (currentTab === 'independent') renderIndependent();
+}
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$('famSearch').addEventListener('input', renderFamList);
+$('famFilter').addEventListener('change', renderFamList);
+$('famList').addEventListener('click', e => { const it = e.target.closest('.fam-item'); if (it) selectFamily(it.dataset.fid); });
+$('newFamily').onclick = async () => { const name = prompt('New family name (usually the primary airline):'); if (!name) return; const id = await createFamily(name); if (id) selectFamily(id); };
+$('ovSeason').onchange = renderOverview; $('ovOnlyPartnered').onchange = renderOverview;
+$('indSeason').onchange = renderIndependent; $('indSearch').addEventListener('input', renderIndependent);
+$('logReload').onclick = renderLog;
+window.addEventListener('hashchange', () => {
+  const h = decodeURIComponent((location.hash.match(/family=([^&]+)/) || [])[1] || '');
+  if (h && S.families.has(h) && (h !== S.selected || currentTab !== 'families')) selectFamily(h);
+});
+
+/* ─── Auth ─── */
+async function enterApp(session) {
+  const { data, error } = await sb.from('admin_users').select('user_id');
+  if (error || !data.length) {
+    await sb.auth.signOut();
+    $('signin').classList.remove('hidden'); $('app').classList.add('hidden');
+    $('signinErr').textContent = error ? 'Could not check admin access: ' + error.message : 'This account is not on the admin list.';
+    return;
+  }
+  $('whoEmail').textContent = session.user.email || '';
+  $('signin').classList.add('hidden'); $('app').classList.remove('hidden');
+  await loadAll();
+  const h = decodeURIComponent((location.hash.match(/family=([^&]+)/) || [])[1] || '');
+  if (h && S.families.has(h)) S.selected = h;
+  renderAll();
+}
+$('signinForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('signinErr').textContent = '';
+  const { data, error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  if (error) { $('signinErr').textContent = error.message; return; }
+  enterApp(data.session);
+});
+$('signOut').onclick = async () => { await sb.auth.signOut(); location.hash = ''; location.reload(); };
+(async () => {
+  if (SUPABASE_URL.includes('YOUR-PROJECT')) {
+    $('signin').classList.remove('hidden');
+    $('signinErr').textContent = 'Set SUPABASE_URL and SUPABASE_KEY at the top of admin.html first.';
+    return;
+  }
+  const { data } = await sb.auth.getSession();
+  if (data.session) enterApp(data.session); else $('signin').classList.remove('hidden');
+})();
+</script>
+</body>
+</html>
