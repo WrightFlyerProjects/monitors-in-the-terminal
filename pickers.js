@@ -13,8 +13,9 @@
      AirlinePicker.load(SUPABASE_URL)
      const a = AirlinePicker.attach(inputEl, { role: 'airline' })
      Data: airline_directory (per-season counts) · fallback: airlines table
-     Typing a fragment matched by several airlines also offers an
-     'All "delta" airlines' row (e.g. Delta Air Lines + Delta Connection).
+     Data also: airline_families + airline_family_members (admin page). Typing a
+     family's name (any name it has had) offers the whole family first, then its
+     own brands that year, like a metro and its airports.
 
    Every picker instance
      p.setSeason(code, label)   p.resolve()   p.filterParam(field)   p.codes()
@@ -221,16 +222,42 @@
     }
 
     // ═══ AIRLINE SOURCE ═════════════════════════════════════════════════
-    const airlineDir = { loaded: false, seasonAware: false, airlines: [] };
+    // Brands come from airline_directory. Families come from the admin tables
+    // (airline_families + airline_family_members): typing a family's name offers the
+    // whole family first, then its own brands that year, like a metro and its airports.
+    const airlineDir = { loaded: false, seasonAware: false, airlines: [], byName: {}, families: [], seasonOrder: {} };
+    const familyOfBrand = {};   // "brand|season" -> family record
+    const viewCache = new Map();
 
     function makeAirlineEntry(name) {
         return { type: 'airline', code: name, name, label: name, codeLc: '', nameLc: norm(name), words: wordsOf(name), counts: {}, total: 0 };
     }
-    // 'All "delta" airlines' — every airline whose name contains the fragment, resolved against the current year when used
+    // Legacy 'All "delta" airlines' (old links only; no longer offered in the list)
     function makeGroupEntry(query) {
         const q = query.trim();
         return { type: 'group', query: q, code: 'ALL', name: `All "${q}" airlines`, label: `All "${q}" airlines`, counts: {}, total: 0 };
     }
+    // A family as seen in one season: its name that year (the primary brand) and its brands with flights that year.
+    function familyView(fam, season) {
+        const key = fam.id + '|' + (season || '');
+        if (viewCache.has(key)) return viewCache.get(key);
+        const yr = season ? fam.bySeason[season] : null;
+        const brandNames = season ? (yr ? yr.brands : []) : [...fam.allBrands];
+        const primary = yr ? yr.primary : null;
+        const members = brandNames.map(n => airlineDir.byName[n]).filter(e => e && (!season || !airlineDir.seasonAware || (e.counts[season] || 0) > 0));
+        const w = e => (season && airlineDir.seasonAware) ? (e.counts[season] || 0) : e.total;
+        members.sort((a, b) => ((b.name === primary) - (a.name === primary)) || (w(b) - w(a)) || a.name.localeCompare(b.name));
+        const label = primary || fam.name;
+        const v = { type: 'family', code: fam.id, fam, season: season || '', primary, label, name: `${label} (all brands)`,
+                    members, counts: {}, total: 0, nameLc: norm(label), words: wordsOf(label) };
+        members.forEach(m => Object.keys(m.counts).forEach(k => {
+            if (season && fam.bySeason[k] === undefined) return;
+            v.counts[k] = (v.counts[k] || 0) + m.counts[k]; v.total += m.counts[k];
+        }));
+        viewCache.set(key, v);
+        return v;
+    }
+    function seasonsAsPrimary(fam, name) { return Object.keys(fam.bySeason).filter(s => fam.bySeason[s].primary === name); }
 
     const airlineSource = {
         noun: 'airline',
@@ -239,62 +266,114 @@
         seasonAware: () => airlineDir.seasonAware,
         servedIn(e, season) {
             if (e.type === 'group') return this.groupMembers(e, season).length > 0;
+            if (e.type === 'family') return familyView(e.fam, season).members.length > 0;
             if (!season || !airlineDir.seasonAware) return true;
             return (e.counts[season] || 0) > 0;
         },
         weight(e, season) { return (season && airlineDir.seasonAware) ? (e.counts[season] || 0) : e.total; },
         // 0 exact name · 1 name starts with query · 2 every query word starts a word · 3 substring (3+ chars)
-        tier(e, q, qWords) {
-            if (e.nameLc === q) return 0;
-            if (e.nameLc.startsWith(q)) return 1;
-            if (qWords.length && qWords.every(w => e.words.some(x => x.startsWith(w)))) return 2;
-            if (q.length >= 3 && e.nameLc.includes(q)) return 3;
+        tierOf(nameLc, words, q, qWords) {
+            if (nameLc === q) return 0;
+            if (nameLc.startsWith(q)) return 1;
+            if (qWords.length && qWords.every(w => words.some(x => x.startsWith(w)))) return 2;
+            if (q.length >= 3 && nameLc.includes(q)) return 3;
             return null;
+        },
+        tier(e, q, qWords) { return this.tierOf(e.nameLc, e.words, q, qWords); },
+        // A family matches on its name that year, or on any other name it has had (USAir in a US Airways year).
+        familyTier(v, q, qWords) {
+            let best = this.tier(v, q, qWords), via = null;
+            v.fam.names.forEach(n => {
+                if (n === v.label) return;
+                const t = this.tierOf(norm(n), wordsOf(n), q, qWords);
+                if (t !== null && (best === null || t < best)) { best = t; via = n; }
+            });
+            return best === null ? null : { t: best, via };
         },
         rawMatches(text, opts, season) {
             const q = norm(text);
             if (!q) return [];
             const qWords = wordsOf(text), hits = [];
+            airlineDir.families.forEach(fam => {
+                const v = familyView(fam, season);
+                if (v.members.length < 2) return;   // a one-brand family is just that brand
+                const m = this.familyTier(v, q, qWords);
+                if (m) hits.push({ e: v, t: m.t, via: m.via });
+            });
             airlineDir.airlines.forEach(e => {
                 if (!this.servedIn(e, season)) return;
                 const t = this.tier(e, q, qWords);
                 if (t !== null) hits.push({ e, t });
             });
-            return sortHits(hits, e => this.weight(e, season));
+            hits.sort((a, b) => (a.t - b.t) || (this.weight(b.e, season) - this.weight(a.e, season)) ||
+                ((a.e.type === 'family' ? 0 : 1) - (b.e.type === 'family' ? 0 : 1)) || a.e.label.localeCompare(b.e.label));
+            return hits;
         },
         groupMembers(g, season) {
             const q = norm(g.query);
             return airlineDir.airlines.filter(a => a.nameLc.includes(q) && (!season || !airlineDir.seasonAware || (a.counts[season] || 0) > 0));
         },
+        // Ranked rows; a family is followed by its brands that year.
         search(text, opts, season) {
-            const hits = this.rawMatches(text, opts, season);
-            const rows = hits.slice(0, MAX_SHOWN).map(h => ({ e: h.e, member: false }));
-            // Offer the family row when a 3+ character fragment hits several airlines
-            if (norm(text).length >= 3) {
-                const g = makeGroupEntry(text);
-                if (this.groupMembers(g, season).length >= 2) rows.push({ e: g, member: false });
-            }
-            return rows;
+            const rows = [], used = new Set();
+            const push = (e, member, via) => { const k = e.type + ':' + e.code; if (!used.has(k)) { used.add(k); rows.push({ e, member, via }); } };
+            this.rawMatches(text, opts, season).forEach(h => {
+                if (rows.length >= MAX_SHOWN) return;
+                push(h.e, false, h.via);
+                if (h.e.type === 'family') h.e.members.forEach(m => push(m, true));
+            });
+            return rows.slice(0, MAX_SHOWN + 6);
         },
         exactMatch(text, opts, season) {
             const q = norm(text);
             if (!q) return null;
+            const ok = e => season === undefined || this.servedIn(e, season);
             const groupMatch = /^all "(.+)" airlines$/i.exec(String(text).trim());
-            if (groupMatch) { const g = makeGroupEntry(groupMatch[1]); return (season === undefined || this.servedIn(g, season)) ? g : null; }
-            return airlineDir.airlines.find(e => e.nameLc === q && (season === undefined || this.servedIn(e, season))) || null;
+            if (groupMatch) { const g = makeGroupEntry(groupMatch[1]); return ok(g) ? g : null; }
+            const famMatch = /^(.+) \(all brands\)$/i.exec(String(text).trim());
+            if (famMatch) {
+                const n = norm(famMatch[1]);
+                const fam = airlineDir.families.find(f => f.names.some(x => norm(x) === n));
+                if (fam) { const v = familyView(fam, season || ''); return (v.members.length && ok(v)) ? v : null; }
+            }
+            return airlineDir.airlines.find(e => e.nameLc === q && ok(e)) || null;
         },
         rowHtml(r, season) {
             const e = r.e;
+            if (e.type === 'family') {
+                const n = e.members.length;
+                let meta = `All ${n} brands`;
+                if (r.via) {
+                    const when = seasonsAsPrimary(e.fam, r.via).map(s => airlineDir.seasonOrder[s]).filter(x => x !== undefined);
+                    const cur = airlineDir.seasonOrder[season];
+                    const word = (cur === undefined || !when.length) ? 'also' : when.every(x => x < cur) ? 'formerly' : when.every(x => x > cur) ? 'later' : 'also';
+                    meta = `${word} ${escHtml(r.via)} &middot; ${meta}`;
+                }
+                return `<span class="ap-name">${escHtml(e.label)}</span><span class="ap-meta">${meta}</span>`;
+            }
             if (e.type === 'group') {
                 const n = this.groupMembers(e, season).length;
                 return `<span class="ap-name">All &ldquo;${escHtml(e.query)}&rdquo; airlines</span><span class="ap-meta">${n} carriers</span>`;
             }
-            return `<span class="ap-name">${escHtml(e.label)}</span>`;
+            // A brand listed on its own: name its family that year, if it has one
+            const fam = !r.member && season ? familyOfBrand[e.name + '|' + season] : null;
+            const fv = fam ? familyView(fam, season) : null;
+            return `<span class="ap-name">${escHtml(e.label)}</span>` + (fv && fv.members.length > 1 && fv.label !== e.name ? `<span class="ap-meta">${escHtml(fv.label)}</span>` : '');
         },
-        rowClass(r) { return r.e.type === 'group' ? 'ap-metro ap-group' : 'ap-airline'; },
-        byCode(name) { return airlineDir.airlines.find(a => a.name === name) || null; },
+        rowClass(r) {
+            if (r.e.type === 'family') return 'ap-metro ap-family';
+            if (r.e.type === 'group') return 'ap-metro ap-group';
+            return 'ap-airline' + (r.member ? ' ap-member' : '');
+        },
+        byCode(name) { return airlineDir.byName[name] || null; },
         describe(e) { return e.label; },
-        codes(e, season) { return e.type === 'group' ? this.groupMembers(e, season).map(a => a.name) : [e.name]; },
+        // After a year change, a chosen family shows that year's name and brands.
+        reseason(e, season) { return e && e.type === 'family' ? familyView(e.fam, season) : e; },
+        codes(e, season) {
+            if (e.type === 'group') return this.groupMembers(e, season).map(a => a.name);
+            if (e.type === 'family') return familyView(e.fam, season).members.map(a => a.name);
+            return [e.name];
+        },
         filterParam(field, e, season) {
             const c = this.codes(e, season);
             return c.length === 1
@@ -307,6 +386,12 @@
     function loadAirlines(baseUrl) {
         if (airlineLoad) return airlineLoad;
         airlineLoad = (async () => {
+            // Families are optional: if their tables can't be read, brands still work.
+            const famP = Promise.all([
+                fetchAllRows(`${baseUrl}/airline_families?select=family_id,family_name&order=family_id.asc`),
+                fetchAllRows(`${baseUrl}/airline_family_members?select=airline_name,season,family_id,role&order=airline_name.asc,season.asc`),
+                fetchAllRows(`${baseUrl}/seasons?select=season_code,season_order&order=season_order.asc`)
+            ]).catch(e => { console.warn('[pickers] airline families unavailable — brands only.', e); return [[], [], []]; });
             let rows, seasonAware = true;
             try {
                 rows = await fetchAllRows(`${baseUrl}/airline_directory?select=airline_name,season_counts&order=airline_name.asc`);
@@ -316,15 +401,26 @@
                 seasonAware = false;
                 rows = await fetchAllRows(`${baseUrl}/airlines?select=airline_name&order=airline_name.asc`);
             }
-            airlineDir.airlines = [];
-            const seen = new Set();
+            airlineDir.airlines = []; airlineDir.byName = {};
             rows.forEach(r => {
-                if (!r.airline_name || seen.has(r.airline_name)) return;
-                seen.add(r.airline_name);
+                if (!r.airline_name || airlineDir.byName[r.airline_name]) return;
                 const e = makeAirlineEntry(r.airline_name);
                 if (seasonAware) readCounts(e, r.season_counts);
-                airlineDir.airlines.push(e);
+                airlineDir.airlines.push(e); airlineDir.byName[e.name] = e;
             });
+            const [fams, mems, seasons] = await famP;
+            const byId = {};
+            fams.forEach(f => { byId[f.family_id] = { id: f.family_id, name: f.family_name, bySeason: {}, allBrands: new Set(), names: new Set([f.family_name]) }; });
+            mems.forEach(m => {
+                const fam = byId[m.family_id]; if (!fam) return;
+                const yr = fam.bySeason[m.season] || (fam.bySeason[m.season] = { primary: null, brands: [] });
+                yr.brands.push(m.airline_name); fam.allBrands.add(m.airline_name);
+                if (m.role === 'primary') { yr.primary = m.airline_name; fam.names.add(m.airline_name); }
+                familyOfBrand[m.airline_name + '|' + m.season] = fam;
+            });
+            airlineDir.families = Object.values(byId).map(f => Object.assign(f, { names: [...f.names] }));
+            seasons.forEach(s => { airlineDir.seasonOrder[s.season_code] = Number(s.season_order); });
+            viewCache.clear();
             airlineDir.seasonAware = seasonAware;
             airlineDir.loaded = true;
             instances.forEach(p => p._revalidate());
@@ -522,6 +618,7 @@ input.ap-invalid{border-color:#a3281a !important;}
             get selection() { return selection; },
             setSeason(code, label) {
                 season = code || ''; seasonLabel = label || '';
+                if (selection && src.reseason) { selection = src.reseason(selection, season); input.value = selection.name; }
                 validate();
                 if (!list.hidden) render();
             },
