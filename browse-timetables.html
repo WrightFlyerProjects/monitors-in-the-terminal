@@ -98,18 +98,24 @@
         #sheetResults{ margin-top:18px; }
         .results-count{ font-size:12px; font-weight:700; color:var(--ink); margin-bottom:12px; letter-spacing:0.5px; }
         .table-container{ width:100%; overflow-x:auto; border:1px solid var(--rule-2); border-radius:3px; background:#f7f2e4; }
-        .table-container table{ width:100%; border-collapse:collapse; }
+        .table-container table{ width:100%; min-width:920px; border-collapse:collapse; table-layout:fixed; }
+        /* fixed column widths: one line per cell, long names end in … (full text on hover) */
+        col.c-air{ width:13%; } col.c-flt{ width:6.5%; } col.c-place{ width:22%; } col.c-time{ width:8%; } col.c-eq{ width:6.5%; } col.c-freq{ width:7%; } col.c-link{ width:82px; }
+        .pl{ display:flex; min-width:0; } .pl-n{ overflow:hidden; text-overflow:ellipsis; min-width:0; } .pl-c{ flex:none; padding-left:.45em; }
         .table-container th{ background:#2b2317; color:#f2e9d6; font-weight:700; padding:9px 8px; text-transform:uppercase; font-size:10px; letter-spacing:0.5px; text-align:left; white-space:nowrap; }
         .table-container th.sortable{ cursor:pointer; }
         .table-container th.sortable:hover{ background:#3d3225; }
-        .table-container td{ padding:6px 9px; font-size:12px; color:var(--ink); border-bottom:1px solid var(--rule); white-space:normal; word-break:break-word; }
-        .table-container td:nth-child(2), .table-container td:nth-child(5), .table-container td:nth-child(6), .table-container td:nth-child(8){ white-space:nowrap; }
+        .table-container td{ padding:7px 9px; font-size:12px; color:var(--ink); border-bottom:1px solid var(--rule); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .table-container th{ overflow:hidden; text-overflow:ellipsis; }
         .table-container tr.z td{ background:#f1ead9; }
         .table-container tr:hover td{ background:#eae0c8; }
         .table-container td.onward-cell{ white-space:nowrap; text-align:right; }
-        .table-container tr.thru-line td{ padding:0 9px 6px; border-bottom:1px solid var(--rule); font-size:11px; font-style:italic; color:#6d604b; }
+        .table-container tr.thru-line td{ white-space:normal; overflow:visible; padding:0 9px 6px; border-bottom:1px solid var(--rule); font-size:11px; font-style:italic; color:#6d604b; }
         .table-container tr.thru-line td:first-child{ padding:0; }
         .table-container tr:has(+ tr.thru-line) td{ border-bottom:none; }
+        .results-actions{ display:flex; align-items:center; gap:14px; }
+        .cont-toggle{ display:inline-flex; align-items:center; gap:6px; font-size:10.5px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; color:var(--ink-2); cursor:pointer; user-select:none; }
+        .cont-toggle input{ accent-color:var(--accent); width:14px; height:14px; margin:0; cursor:pointer; }
         .thru-mark{ font-style:normal; color:var(--accent); margin-right:3px; }
         .thru-day{ font-size:8.5px; font-style:normal; color:#8a7a66; vertical-align:super; }
         .onward-link{ font-size:10.5px; color:var(--ink-2); text-decoration:underline; text-underline-offset:2px; }
@@ -366,14 +372,18 @@
         const pageFlights=flights.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE);
         const start=currentPage*PAGE_SIZE+1, end=Math.min((currentPage+1)*PAGE_SIZE,flights.length);
         const arr=isSortAscending?' &uarr;':' &darr;';
-        let h=warn+`<div class="results-head"><div class="results-count">${flights.length} flights found &nbsp;&mdash;&nbsp; showing ${start}–${end}</div><button type="button" class="map-btn" data-map>${mapOpen?'Hide map':'&#9992;&nbsp;Map these results'}</button></div><div class="table-container"><table><thead><tr>`;
+        let h=warn+`<div class="results-head"><div class="results-count">${flights.length} flights found &nbsp;&mdash;&nbsp; showing ${start}–${end}</div><div class="results-actions"><label class="cont-toggle" title="Show where through flights continue (or, for arrivals, where they came from)"><input type="checkbox" data-cont ${showCont?'checked':''}><span>Show continuations</span></label><button type="button" class="map-btn" data-map>${mapOpen?'Hide map':'&#9992;&nbsp;Map these results'}</button></div></div><div class="table-container"><table><colgroup><col class="c-air"><col class="c-flt"><col class="c-place"><col class="c-place"><col class="c-time"><col class="c-time"><col class="c-eq"><col class="c-freq"><col class="c-link"></colgroup><thead><tr>`;
         [['airline_name','Airline'],['flight','Flight'],['origin_name','Origin'],['dest_name','Destination'],['depart','Depart'],['arrive','Arrive'],['equipment','Equip.'],['frequency','Freq.']].forEach(([k,l])=>h+=`<th class="sortable" onclick="sortData('${k}')">${l}${currentSortColumn===k?arr:''}</th>`);
         h+='<th><span class="sr-only">Onward connections</span></th></tr></thead><tbody>';
         const inResults=new Set(flights.map(f=>f.id));
         pageFlights.forEach((r,i)=>{
             const z=i%2?' class="z"':'';
-            h+=`<tr${z}><td>${esc(r.airline_name)}</td><td>${esc(r.flight)}</td><td>${esc(r.origin_name||r.origin_code)}</td><td>${esc(r.dest_name||r.dest_code)}</td><td>${esc(formatTime(r.depart))}</td><td>${esc(formatTime(r.arrive))}</td><td>${esc(r.equipment)}</td><td>${esc(r.frequency)}</td><td class="onward-cell">${onwardLink(r)}</td></tr>`;
-            const line=thruLine(r, inResults);
+            const cell=v=>`<td title="${esc(v)}">${esc(v)}</td>`;
+            // airports: a long name gives way, the code in brackets always stays visible
+            const place=(name,code)=>{ const v=name||code||''; const m=/^(.*?)\s*(\([A-Z0-9]{3,4}\))$/.exec(v);
+                return m ? `<td title="${esc(v)}"><span class="pl"><span class="pl-n">${esc(m[1])}</span><span class="pl-c">${esc(m[2])}</span></span></td>` : cell(v); };
+            h+=`<tr${z}>${cell(r.airline_name)}${cell(r.flight)}${place(r.origin_name,r.origin_code)}${place(r.dest_name,r.dest_code)}<td>${esc(formatTime(r.depart))}</td><td>${esc(formatTime(r.arrive))}</td>${cell(r.equipment)}${cell(r.frequency)}<td class="onward-cell">${onwardLink(r)}</td></tr>`;
+            const line=showCont?thruLine(r, inResults):'';
             if(line) h+=`<tr class="thru-line${i%2?' z':''}"><td></td><td colspan="8">${line}</td></tr>`;
         });
         h+='</tbody></table></div>';
@@ -385,13 +395,31 @@
             </div>`;
         }
         resultsContainer.innerHTML=h;
-        ensureThru(pageFlights);
+        if(showCont) ensureThru(pageFlights);
     }
 
     // ── Through flights: one flight number over several segments (shared module: through-flights.js) ──
     // A slim line under a flight names the segments it continues to, or (for a destination-only search,
     // a list of arrivals) the ones it came from. Segments already in the results aren't repeated.
     let thruSeason='', thruDir='fwd', thruChains=new Map(), thruChecked=new Set(), thruToken=0;
+    // "Show continuations" — one switch for the whole result set, remembered between visits (shared with View the Monitors)
+    let showCont=false; try{ showCont=localStorage.getItem('mitt.showContinuations')==='1'; }catch(_){}
+    resultsContainer.addEventListener('change',e=>{
+        const t=e.target.closest('[data-cont]'); if(!t) return;
+        showCont=t.checked; try{ localStorage.setItem('mitt.showContinuations', showCont?'1':'0'); }catch(_){}
+        renderTable(currentResultsPool); if(mapOpen) scheduleMapRefresh();
+    });
+    // Continuing segments for the map: the same direction and no-repeat rules as the lines under each flight
+    const MAP_CONT_LIMIT=3000;
+    async function continuationSegments(rows){
+        if(!showCont||!window.ThroughFlights||!rows.length||rows.length>MAP_CONT_LIMIT) return [];
+        const m=await ThroughFlights.load(SUPABASE_URL, thruSeason, rows, { headers: HEADERS });
+        const have=new Set(rows.map(r=>r.id)), out=new Map();
+        rows.forEach(r=>{ const c=m.get(r.id); if(!c) return;
+            const segs = thruDir==='back' ? c.segments.slice(0,c.index) : c.segments.slice(c.index+1);
+            segs.forEach(x=>{ if(!have.has(x.id)) out.set(x.id,x); }); });
+        return [...out.values()];
+    }
     function thruLine(r, inResults){
         const c=thruChains.get(r.id); if(!c) return '';
         const mm=t=>{ const p=String(t||'').split(':'); return p.length<2?null:(+p[0])*60+(+p[1]); };
@@ -431,7 +459,7 @@
         if(r.id==null) return '';
         const q=new URLSearchParams({inbound:r.id});
         if(lastSearchDay) q.set('day',lastSearchDay);
-        return `<a class="onward-link" href="view-the-monitors.html?${q.toString()}" target="_blank" rel="noopener" title="View onward connections at ${esc(r.dest_code)}">Connections&nbsp;&#8599;</a>`;
+        return `<a class="onward-link" href="view-the-monitors.html?${q.toString()}" target="_blank" rel="noopener" title="View onward connections at ${esc(r.dest_code)}">Connect&nbsp;&#8599;</a>`;
     }
     window.changePage=function(dir){currentPage+=dir;renderTable(currentResultsPool);window.scrollTo({top:0,behavior:'smooth'});};
     let depMin=0, depMax=1439, arrMin=0, arrMax=1439;
@@ -578,7 +606,7 @@
         if(mapFullCache.key===key && mapFullCache.rows) return mapFullCache.rows;
         const rows=[];
         for(let offset=0, guard=0; guard<150; guard++){
-            const url=`${SUPABASE_URL}/flights?${key}&select=id,airline_name,origin_code,dest_code,depart,arrive,days&order=id.asc&limit=1000&offset=${offset}`;
+            const url=`${SUPABASE_URL}/flights?${key}&select=id,airline_name,flight,origin_code,dest_code,depart,arrive,days&order=id.asc&limit=1000&offset=${offset}`;
             const res=await fetch(url,{headers:HEADERS}); if(!res.ok) throw new Error(`API error: ${res.status}`);
             const batch=await res.json(); if(!batch.length) break;
             rows.push(...batch); offset+=batch.length;
@@ -593,9 +621,11 @@
         try{
             if(searchWasTruncated && routeMap) routeMap.message('Gathering every flight for the map\u2026');
             const rows=(await mapRows()).filter(inTimeWindows);
+            const cont=await continuationSegments(rows).catch(err=>{ console.warn(err); return []; });
             if(!mapOpen) return;
-            const sub=[meta.seasonLabel, meta.day?`${DAY_NAMES[meta.day]}s`:'', timeWindowText()].filter(Boolean).join(' \u00b7 ');
-            routeMap.render({ flights:rows, title:meta.title, subtitle:sub, perDay:meta.perDay, perDayLabel:meta.perDayLabel });
+            const sub=[meta.seasonLabel, meta.day?`${DAY_NAMES[meta.day]}s`:'', timeWindowText(),
+                cont.length?`with ${cont.length} continuing segment${cont.length===1?'':'s'}`:(showCont&&rows.length>MAP_CONT_LIMIT?'continuations not shown on maps this large':'')].filter(Boolean).join(' \u00b7 ');
+            routeMap.render({ flights:rows.concat(cont), title:meta.title, subtitle:sub, perDay:meta.perDay, perDayLabel:meta.perDayLabel });
         }catch(err){ console.error(err); if(routeMap) routeMap.message('Error loading flights for the map. Please try again.'); }
     }
     function scheduleMapRefresh(){ clearTimeout(mapTimer); mapTimer=setTimeout(refreshMap,300); }

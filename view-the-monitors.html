@@ -130,11 +130,22 @@
         .monitor-bank.single{ grid-template-columns:1fr; width:auto; left:auto; transform:none; }
         .monitor-bank .board{ margin-top:0; background:linear-gradient(#a9a49a,#8e897f); padding:14px; border-radius:6px; box-shadow:inset 0 0 0 1px rgba(0,0,0,.25), 0 2px 4px rgba(0,0,0,.25); }
         .monitor-bank .board-screen{ border-radius:10px / 14px; box-shadow:inset 0 0 18px rgba(0,0,0,.8); }
-        .board-table td.b-air{ max-width:170px; overflow:hidden; text-overflow:ellipsis; }
-        .board-table td.b-place{ max-width:330px; overflow:hidden; text-overflow:ellipsis; }
-        .b-via{ color:#5f9f6c; font-size:11.5px; }
+        /* fixed columns so Equip and Freq always stay on the screen; the destination takes what's left */
+        .board-table{ table-layout:fixed; }
+        .board-table col.bc-time{ width:88px; } .board-table col.bc-flt{ width:58px; } .board-table col.bc-air{ width:25%; }
+        .board-table col.bc-eq{ width:46px; } .board-table col.bc-freq{ width:62px; }
+        .board-table td, .board-table th{ overflow:hidden; text-overflow:ellipsis; }
+        .board-table td:last-child, .board-table th:last-child{ padding-right:0; }
+        .b-pl{ display:flex; align-items:baseline; gap:.5em; min-width:0; }
+        .b-main{ flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+        .b-via{ flex:0 1 auto; min-width:1.8em; overflow:hidden; text-overflow:ellipsis; color:#5f9f6c; font-size:11.5px; }
+        .b-pl:has(.b-via) .b-main{ max-width:calc(100% - 2.3em); }   /* leave room for "▸…" so a through flight still reads as one */
+        .sort-toggle .conn-btn{ padding:5px 10px; }
+        .sort-label{ font-size:10px; letter-spacing:1px; text-transform:uppercase; color:var(--ink-3); margin-right:6px; }
         .board-table tr.b-blank td{ padding:5px 0; }
         .board-airline-ctrl .ap-wrap{ width:250px; }
+        .cont-toggle{ display:inline-flex; align-items:center; gap:6px; font-size:10.5px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; color:var(--ink-2); cursor:pointer; user-select:none; }
+        .cont-toggle input{ accent-color:var(--accent); width:14px; height:14px; margin:0; cursor:pointer; }
         .board-airline-ctrl input.board-airline{ width:100%; }
         @media (max-width:1240px){ .monitor-bank{ width:auto; left:auto; transform:none; } }
         @media (max-width:640px){ .monitor-bank{ grid-template-columns:1fr; padding:10px; } .monitor-bank .board{ padding:8px; } }
@@ -313,6 +324,9 @@
     let activeRows = [], activeCfg = null;
     let boardFilter = null, boardPicker = null;   // airline box on walk-in boards: Set of brand names, or null = all
     let chainMap = new Map(), chainToken = 0;     // through flights on the current board
+    let chainRows = null, chainSeason = '';       // what the current board's through flights were (or will be) looked up for
+    // "Show continuations" — one switch for the whole board, remembered between visits (shared with Browse Timetables)
+    let showCont = false; try{ showCont = localStorage.getItem('mitt.showContinuations')==='1'; }catch(_){}
     let connAll = [], connMode = 'affiliated', connHub = '', rawOutboundPool = [], inboundMatches = [];
     let pendingLink = null;   // set when the page is opened from another tool's "connections" link
 
@@ -597,15 +611,32 @@
 
     function applyConnMode(){ activeRows = connMode==='affiliated' ? connAll.filter(r=>r._isAff) : connAll; renderBoard(); }
     window.setConnMode = function(m){ if(connMode===m) return; connMode=m; applyConnMode(); };
-    function shownRows(){ return boardFilter ? activeRows.filter(r=>boardFilter.has(r.airline)) : activeRows; }
+    // Sort the board by time or by city (airports are split on this); remembered between visits
+    let boardSort='time'; try{ if(localStorage.getItem('mitt.boardSort')==='city') boardSort='city'; }catch(_){}
+    function boardCity(r){
+        const f=r._f, arr=activeCfg&&activeCfg.dir==='arr';
+        const n=arr?f.origin_name:f.dest_name, c=arr?f.origin_code:f.dest_code;
+        return (window.ThroughFlights?ThroughFlights.shortPlace(n,c):(n||c))||'';
+    }
+    window.setBoardSort=function(v){
+        boardSort=v; try{ localStorage.setItem('mitt.boardSort', v); }catch(_){}
+        document.querySelectorAll('[data-sort]').forEach(b=>b.classList.toggle('active', b.dataset.sort===v));
+        renderScreens();
+    };
+    function shownRows(){
+        const rows = boardFilter ? activeRows.filter(r=>boardFilter.has(r.airline)) : activeRows;
+        if(boardSort!=='city') return rows;
+        // city A–Z, and by time within a city (rows arrive in time order; the sort is stable)
+        return rows.slice().sort((a,b)=>boardCity(a).localeCompare(boardCity(b)));
+    }
 
     // Through flights: later stops (departures) or earlier stops (arrivals) shown in the place column,
     // the way terminal monitors listed "DENVER ▸ PHOENIX". Loaded after the board appears.
     function loadChains(rows, season, signal){
-        const token=++chainToken; chainMap=new Map();
-        if(!window.ThroughFlights || !rows.length) return;
+        const token=++chainToken; chainMap=new Map(); chainRows=rows; chainSeason=season;
+        if(!showCont || !window.ThroughFlights || !rows.length) return;   // looked up only while the switch is on
         ThroughFlights.load(SUPABASE_URL, season, rows.map(r=>r._f), { signal, headers: HEADERS })
-            .then(m=>{ if(token!==chainToken) return; chainMap=m; renderScreens(); })
+            .then(m=>{ if(token!==chainToken) return; chainMap=m; renderScreens(); if(mapOpen) scheduleMapRefresh(); })
             .catch(err=>{ if(err.name!=='AbortError') console.warn('Through flights unavailable', err); });
     }
     const MAX_VIA = 3;
@@ -614,15 +645,16 @@
         const short=(n,c)=>window.ThroughFlights?ThroughFlights.shortPlace(n,c):(n||c);
         const main=arr?short(f.origin_name,f.origin_code):short(f.dest_name,f.dest_code);
         const full=arr?(f.origin_name||f.origin_code):(f.dest_name||f.dest_code);
-        const c=chainMap.get(f.id);
-        if(!c) return `<span title="${esc(full)}">${esc(main)}</span>`;
-        const vias = arr ? c.segments.slice(0,c.index).map(x=>short(x.origin_name,x.origin_code))
-                         : c.segments.slice(c.index+1).map(x=>short(x.dest_name,x.dest_code));
+        const c=showCont?chainMap.get(f.id):null;
+        const vias = !c ? [] : arr ? c.segments.slice(0,c.index).map(x=>short(x.origin_name,x.origin_code))
+                                   : c.segments.slice(c.index+1).map(x=>short(x.dest_name,x.dest_code));
+        // a through flight that only continues the other way has nothing to add on this board
+        if(!vias.length) return `<span class="b-pl" title="${esc(full)}"><span class="b-main">${esc(main)}</span></span>`;
         const route = arr ? vias.concat([main]).join(' \u25b8 ') : [main].concat(vias).join(' \u25b8 ');
         const shown = vias.length>MAX_VIA ? (arr ? ['\u2026'].concat(vias.slice(-MAX_VIA)) : vias.slice(0,MAX_VIA).concat(['\u2026'])) : vias;
         const tip = `Through flight: ${route}`;
-        return arr ? `<span title="${esc(tip)}"><span class="b-via">${shown.map(esc).join(' \u25b8 ')} \u25b8</span> ${esc(main)}</span>`
-                   : `<span title="${esc(tip)}">${esc(main)} <span class="b-via">\u25b8 ${shown.map(esc).join(' \u25b8 ')}</span></span>`;
+        return arr ? `<span class="b-pl" title="${esc(tip)}"><span class="b-via">${shown.map(esc).join(' \u25b8 ')} \u25b8</span><span class="b-main">${esc(main)}</span></span>`
+                   : `<span class="b-pl" title="${esc(tip)}"><span class="b-main">${esc(main)}</span><span class="b-via">\u25b8 ${shown.map(esc).join(' \u25b8 ')}</span></span>`;
     }
 
     // ═══ Map these results (route-map.js) ═══════════════════════════════
@@ -638,7 +670,11 @@
         let sub=m.sub;
         if(activeCfg.showConn) sub+=` \u00b7 ${connMode==='affiliated'?'your connections':'all departures'}`;
         if(!activeCfg.showConn && boardFilter && boardPicker) sub+=` \u00b7 ${boardPicker.displayName()}`;
-        routeMap.render({ flights: m.extra.concat(shownRows().map(r=>r._f)), title:m.title, subtitle:sub, emphasize:m.emphasize,
+        const rows=shownRows().map(r=>r._f), have=new Set(rows.map(f=>f.id)), cont=new Map();
+        if(showCont) rows.forEach(f=>{ const c=chainMap.get(f.id); if(!c) return;
+            (activeCfg.dir==='arr' ? c.segments.slice(0,c.index) : c.segments.slice(c.index+1)).forEach(x=>{ if(!have.has(x.id)) cont.set(x.id,x); }); });
+        if(cont.size) sub+=` \u00b7 with ${cont.size} continuing segment${cont.size===1?'':'s'}`;
+        routeMap.render({ flights: m.extra.concat(rows, [...cont.values()]), title:m.title, subtitle:sub, emphasize:m.emphasize,
             perDay: !!m.day, perDayLabel: m.day?`flights on ${DAY_NAMES[m.day]}s`:'' });
     }
     function scheduleMapRefresh(){ clearTimeout(mapTimer); mapTimer=setTimeout(refreshMap,200); }
@@ -672,9 +708,16 @@
             } else {
                 controls+=`<label class="ctrl board-airline-ctrl"><span class="ctrl-label">Airline</span><input type="text" id="boardAirlineInput" class="board-airline" placeholder="All airlines" autocomplete="off"></label>`;
             }
+            controls+=`<div class="sort-wrap"><span class="sort-label">Sort</span><div class="conn-toggle sort-toggle"><button type="button" data-sort="time" class="conn-btn ${boardSort==='time'?'active':''}" onclick="setBoardSort('time')">Time</button><button type="button" data-sort="city" class="conn-btn ${boardSort==='city'?'active':''}" onclick="setBoardSort('city')">City</button></div></div>`;
+            controls+=`<label class="cont-toggle" title="Show the other stops of through flights: later stops on departures, earlier stops on arrivals"><input type="checkbox" id="contToggle" ${showCont?'checked':''}><span>Show continuations</span></label>`;
             controls+=`<span class="board-count" id="boardCount"></span><button type="button" class="map-btn" data-map>${mapOpen?'Hide map':'&#9992;&nbsp;Map these results'}</button></div>`;
             boardResults.innerHTML=controls+'<div id="boardScreens"></div><div id="boardNotes"></div>';
             boardPicker=null;
+            document.getElementById('contToggle').addEventListener('change',e=>{
+                showCont=e.target.checked; try{ localStorage.setItem('mitt.showContinuations', showCont?'1':'0'); }catch(_){}
+                if(showCont && !chainMap.size && chainRows) loadChains(chainRows, chainSeason);
+                renderScreens();
+            });
             const inp=document.getElementById('boardAirlineInput');
             if(inp){
                 boardPicker=AirlinePicker.attach(inp,{ role:'airline', only:new Set(activeRows.map(r=>r.airline).filter(Boolean)),
@@ -701,9 +744,9 @@
             return;
         }
         const pages=[]; for(let i=0;i<shown.length;i+=ROWS_PER_MONITOR) pages.push(shown.slice(i,i+ROWS_PER_MONITOR));
-        const head=`<thead><tr><th>Time</th><th>Flight</th><th>Airline</th><th>${esc(activeCfg.placeLabel)}</th><th>Equip</th><th>Freq</th></tr></thead>`;
+        const head=`<colgroup><col class="bc-time"><col class="bc-flt"><col class="bc-air"><col><col class="bc-eq"><col class="bc-freq"></colgroup><thead><tr><th>Time</th><th>Flight</th><th>Airline</th><th>${esc(activeCfg.placeLabel)}</th><th>Equip</th><th>Freq</th></tr></thead>`;
         const monitors=pages.map((rows,i)=>{
-            let body=rows.map(r=>`<tr><td class="b-time">${esc(formatTime(r.time))}${r._plus?'<span class="b-plus" title="Next day">+1</span>':''}</td><td class="b-dim">${esc(r.flight)}</td><td class="b-air">${esc(r.airline)}</td><td class="b-place">${placeHtml(r)}</td><td class="b-equip">${esc(r.equip)}</td><td class="b-dim">${esc(r.freq)}</td></tr>`).join('');
+            let body=rows.map(r=>`<tr><td class="b-time">${esc(formatTime(r.time))}${r._plus?'<span class="b-plus" title="Next day">+1</span>':''}</td><td class="b-dim" title="${esc(r.flight)}">${esc(r.flight)}</td><td class="b-air" title="${esc(r.airline)}">${esc(r.airline)}</td><td class="b-place">${placeHtml(r)}</td><td class="b-equip">${esc(r.equip)}</td><td class="b-dim" title="${esc(r.freq)}">${esc(r.freq)}</td></tr>`).join('');
             // A bank of monitors: every screen the same height, like the real thing
             if(pages.length>1) for(let k=rows.length;k<ROWS_PER_MONITOR;k++) body+='<tr class="b-blank"><td colspan="6">&nbsp;</td></tr>';
             return `<div class="board"><div class="board-screen">${banner(i+1,pages.length)}<table class="board-table">${head}<tbody>${body}</tbody></table></div></div>`;
