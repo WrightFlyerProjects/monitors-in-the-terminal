@@ -4,7 +4,8 @@
    A through flight keeps one flight number over several segments (Southwest is full of them).
    Each segment is its own row in flights. Two rows are the same through flight when they share
    airline + flight number + season, the second leaves from where the first landed, within
-   MAX_GROUND minutes of its arrival, on a matching day.
+   MAX_GROUND minutes of its arrival, on a matching day. A through flight only moves on to
+   airports it hasn't visited: out-and-back turns (ATL–CHS–ATL) are not continuations.
 
      ThroughFlights.load(baseUrl, season, flights, { signal, headers })
         -> Promise<Map<flight id, { segments: [row, ...] (in order), index: position of this flight }>>
@@ -40,14 +41,16 @@
     // Does b continue a? Returns ground minutes, or null.
     function groundIfLinked(a, b) {
         if (a.dest_code !== b.origin_code || a.id === b.id) return null;
+        if (b.dest_code === a.origin_code) return null;   // a turn back to where it came from
         const arr = mins(a.arrive), dep = mins(b.depart), aDep = mins(a.depart);
         if (arr === null || dep === null || aDep === null) return null;
         const ground = (dep - arr + 1440) % 1440;
         if (ground < 1 || ground > MAX_GROUND) return null;
-        // Day check: a's departure days, shifted by any midnight crossed in the air or on the ground
+        // Day check: a's departure days, shifted by any midnight crossed in the air or on the ground.
+        // Some sources list every segment under the first segment's days, so the unshifted days count too.
         const shift = (arr < aDep ? 1 : 0) + (dep < arr ? 1 : 0);
         const bDays = new Set(daysOf(b.days));
-        return daysOf(a.days).some(d => bDays.has(rot(d, shift))) ? ground : null;
+        return daysOf(a.days).some(d => bDays.has(rot(d, shift)) || bDays.has(d)) ? ground : null;
     }
 
     function buildChains(rows) {
@@ -66,9 +69,10 @@
     }
 
     function chainFor(f, links) {
-        const before = [], after = [], seen = new Set([f.id]);
-        for (let p = links.prev.get(f.id); p && !seen.has(p.r.id) && before.length < 12; p = links.prev.get(p.r.id)) { seen.add(p.r.id); before.unshift(p.r); }
-        for (let n = links.next.get(f.id); n && !seen.has(n.id) && after.length < 12; n = links.next.get(n.id)) { seen.add(n.id); after.push(n); }
+        const before = [], after = [], seen = new Set([f.id]), airports = new Set([f.origin_code, f.dest_code]);
+        // Walk back and forward, stopping at any segment that returns to an airport already on the flight
+        for (let p = links.prev.get(f.id); p && !seen.has(p.r.id) && !airports.has(p.r.origin_code) && before.length < 12; p = links.prev.get(p.r.id)) { seen.add(p.r.id); airports.add(p.r.origin_code); before.unshift(p.r); }
+        for (let n = links.next.get(f.id); n && !seen.has(n.id) && !airports.has(n.dest_code) && after.length < 12; n = links.next.get(n.id)) { seen.add(n.id); airports.add(n.dest_code); after.push(n); }
         if (!before.length && !after.length) return null;
         return { segments: before.concat([f], after), index: before.length };
     }

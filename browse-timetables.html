@@ -104,16 +104,14 @@
         .table-container th.sortable:hover{ background:#3d3225; }
         .table-container td{ padding:6px 9px; font-size:12px; color:var(--ink); border-bottom:1px solid var(--rule); white-space:normal; word-break:break-word; }
         .table-container td:nth-child(2), .table-container td:nth-child(5), .table-container td:nth-child(6), .table-container td:nth-child(8){ white-space:nowrap; }
-        .table-container tr:nth-child(even) td{ background:#f1ead9; }
+        .table-container tr.z td{ background:#f1ead9; }
         .table-container tr:hover td{ background:#eae0c8; }
         .table-container td.onward-cell{ white-space:nowrap; text-align:right; }
-        .thru-btn{ font-family:inherit; font-size:9.5px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--accent); background:none; border:1px solid rgba(191,54,12,.35); border-radius:2px; padding:1px 5px; margin-left:6px; cursor:pointer; white-space:nowrap; vertical-align:1px; }
-        .thru-btn:hover, .thru-btn[aria-expanded="true"]{ background:rgba(191,54,12,.08); border-color:var(--accent); }
-        .table-container tr.thru-row td{ background:#ebe2cc !important; font-size:11px; font-style:italic; color:#5d5240; padding-top:4px; padding-bottom:4px; }
-        .table-container tr.thru-row td:nth-child(3){ padding-left:22px; }
-        .table-container tr.thru-row.thru-self td{ font-style:normal; font-weight:700; color:var(--ink); }
-        .table-container td.thru-lead{ white-space:nowrap; font-size:10px; color:#8a7a66; }
-        .thru-day{ font-size:8.5px; font-style:normal; color:#8a7a66; margin-left:2px; }
+        .table-container tr.thru-line td{ padding:0 9px 6px; border-bottom:1px solid var(--rule); font-size:11px; font-style:italic; color:#6d604b; }
+        .table-container tr.thru-line td:first-child{ padding:0; }
+        .table-container tr:has(+ tr.thru-line) td{ border-bottom:none; }
+        .thru-mark{ font-style:normal; color:var(--accent); margin-right:3px; }
+        .thru-day{ font-size:8.5px; font-style:normal; color:#8a7a66; vertical-align:super; }
         .onward-link{ font-size:10.5px; color:var(--ink-2); text-decoration:underline; text-underline-offset:2px; }
         .onward-link:hover{ color:var(--accent); }
         .results-head{ display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
@@ -371,11 +369,12 @@
         let h=warn+`<div class="results-head"><div class="results-count">${flights.length} flights found &nbsp;&mdash;&nbsp; showing ${start}–${end}</div><button type="button" class="map-btn" data-map>${mapOpen?'Hide map':'&#9992;&nbsp;Map these results'}</button></div><div class="table-container"><table><thead><tr>`;
         [['airline_name','Airline'],['flight','Flight'],['origin_name','Origin'],['dest_name','Destination'],['depart','Depart'],['arrive','Arrive'],['equipment','Equip.'],['frequency','Freq.']].forEach(([k,l])=>h+=`<th class="sortable" onclick="sortData('${k}')">${l}${currentSortColumn===k?arr:''}</th>`);
         h+='<th><span class="sr-only">Onward connections</span></th></tr></thead><tbody>';
-        pageFlights.forEach(r=>{
-            const c=thruChains.get(r.id), open=c&&thruOpen.has(r.id);
-            const btn=c?` <button type="button" class="thru-btn" data-thru="${r.id}" aria-expanded="${open?'true':'false'}" title="${esc(thruTitle(c))}">${open?'&#9662;':'&#9656;'} ${c.segments.length} segs</button>`:'';
-            h+=`<tr${c?' class="has-thru"':''}><td>${esc(r.airline_name)}</td><td>${esc(r.flight)}${btn}</td><td>${esc(r.origin_name||r.origin_code)}</td><td>${esc(r.dest_name||r.dest_code)}</td><td>${esc(formatTime(r.depart))}</td><td>${esc(formatTime(r.arrive))}</td><td>${esc(r.equipment)}</td><td>${esc(r.frequency)}</td><td class="onward-cell">${onwardLink(r)}</td></tr>`;
-            if(c) h+=thruRows(r, c, open);
+        const inResults=new Set(flights.map(f=>f.id));
+        pageFlights.forEach((r,i)=>{
+            const z=i%2?' class="z"':'';
+            h+=`<tr${z}><td>${esc(r.airline_name)}</td><td>${esc(r.flight)}</td><td>${esc(r.origin_name||r.origin_code)}</td><td>${esc(r.dest_name||r.dest_code)}</td><td>${esc(formatTime(r.depart))}</td><td>${esc(formatTime(r.arrive))}</td><td>${esc(r.equipment)}</td><td>${esc(r.frequency)}</td><td class="onward-cell">${onwardLink(r)}</td></tr>`;
+            const line=thruLine(r, inResults);
+            if(line) h+=`<tr class="thru-line${i%2?' z':''}"><td></td><td colspan="8">${line}</td></tr>`;
         });
         h+='</tbody></table></div>';
         if(totalPages>1){
@@ -390,20 +389,32 @@
     }
 
     // ── Through flights: one flight number over several segments (shared module: through-flights.js) ──
-    // A row that is part of a through flight gets a "▸ N segs" button; it opens indented rows for every
-    // segment of that flight, in order, with this row's own segment marked.
-    let thruSeason='', thruChains=new Map(), thruChecked=new Set(), thruOpen=new Set(), thruToken=0;
-    function thruTitle(c){ return 'Through flight: '+[c.segments[0].origin_code].concat(c.segments.map(x=>x.dest_code)).join(' \u2192 '); }
-    function thruRows(r, c, open){
-        // Day offsets along the flight, relative to this row's segment
+    // A slim line under a flight names the segments it continues to, or (for a destination-only search,
+    // a list of arrivals) the ones it came from. Segments already in the results aren't repeated.
+    let thruSeason='', thruDir='fwd', thruChains=new Map(), thruChecked=new Set(), thruToken=0;
+    function thruLine(r, inResults){
+        const c=thruChains.get(r.id); if(!c) return '';
         const mm=t=>{ const p=String(t||'').split(':'); return p.length<2?null:(+p[0])*60+(+p[1]); };
+        // Day offsets along the flight, relative to this row's departure
         const depOff=[], arrOff=[]; let day=0, prevArr=null;
         c.segments.forEach(x=>{ const d=mm(x.depart), a=mm(x.arrive);
             if(prevArr!==null&&d!==null&&d<prevArr) day++; depOff.push(day);
             if(d!==null&&a!==null&&a<d) day++; arrOff.push(day); prevArr=a; });
         const base=depOff[c.index];
-        const mark=n=>n===base?'':`<sup class="thru-day">${n>base?'+':'\u2212'}${Math.abs(n-base)}</sup>`;
-        return c.segments.map((x,k)=>`<tr class="thru-row${k===c.index?' thru-self':''}" data-thru-of="${r.id}"${open?'':' hidden'}><td class="thru-lead">&#8627; ${k+1} of ${c.segments.length}${k===c.index?' &middot; this flight':''}</td><td></td><td>${esc(x.origin_name||x.origin_code)}</td><td>${esc(x.dest_name||x.dest_code)}</td><td>${esc(formatTime(x.depart))}${mark(depOff[k])}</td><td>${esc(formatTime(x.arrive))}${mark(arrOff[k])}</td><td>${esc(x.equipment||'')}</td><td>${esc(x.frequency||'')}</td><td></td></tr>`).join('');
+        const when=(t,n)=>esc(formatTime(t))+(n===base?'':` <span class="thru-day">${n>base?'+':'\u2212'}${Math.abs(n-base)}</span>`);
+        const city=(n,code)=>esc(ThroughFlights.shortPlace(n,code));
+        const list=a=>a.length<2?a.join(''):a.length===2?`${a[0]}, then ${a[1]}`:`${a.slice(0,-1).join(', ')}, then ${a[a.length-1]}`;
+        if(thruDir==='back'){
+            const segs=[];
+            for(let k=c.index-1;k>=0&&!inResults.has(c.segments[k].id);k--) segs.unshift(k);
+            if(!segs.length) return '';
+            const stops=segs.map(k=>`${city(c.segments[k].origin_name,c.segments[k].origin_code)} (dep ${when(c.segments[k].depart,depOff[k])})`);
+            return `<span class="thru-mark">&#8624;</span> arrives from ${stops[0]}${stops.length>1?` via ${stops.slice(1).join(', ')}`:''}`;
+        }
+        const segs=[];
+        for(let k=c.index+1;k<c.segments.length&&!inResults.has(c.segments[k].id);k++) segs.push(k);
+        if(!segs.length) return '';
+        return `<span class="thru-mark">&#8627;</span> continues to ${list(segs.map(k=>`${city(c.segments[k].dest_name,c.segments[k].dest_code)} (arr ${when(c.segments[k].arrive,arrOff[k])})`))}`;
     }
     function ensureThru(rows){
         if(!window.ThroughFlights||!thruSeason) return;
@@ -415,14 +426,6 @@
             .then(m=>{ if(token!==thruToken||!m.size) return; m.forEach((v,k)=>thruChains.set(k,v)); renderTable(currentResultsPool); })
             .catch(err=>{ need.forEach(r=>thruChecked.delete(r.id)); console.warn('Through flights unavailable', err); });
     }
-    resultsContainer.addEventListener('click',e=>{
-        const b=e.target.closest('[data-thru]'); if(!b) return;
-        const id=Number(b.dataset.thru), open=b.getAttribute('aria-expanded')!=='true';
-        open?thruOpen.add(id):thruOpen.delete(id);
-        b.setAttribute('aria-expanded',open?'true':'false');
-        b.innerHTML=(open?'&#9662;':'&#9656;')+b.innerHTML.replace(/^\S+/,'');
-        resultsContainer.querySelectorAll(`tr[data-thru-of="${id}"]`).forEach(tr=>tr.hidden=!open);
-    });
     // "Connections ↗" — opens View the Monitors (new tab) with this flight's onward board
     function onwardLink(r){
         if(r.id==null) return '';
@@ -494,7 +497,7 @@
         if(activeAbortController)activeAbortController.abort();
         activeAbortController=new AbortController();const signal=activeAbortController.signal;
         allFetchedFlights=[];currentResultsPool=[];currentSortColumn='';isSortAscending=true;searchWasTruncated=false;currentPage=0;
-        thruSeason=selectedSeason; thruChains=new Map(); thruChecked=new Set(); thruOpen=new Set(); thruToken++;
+        thruSeason=selectedSeason; thruDir=(hasD&&!hasO)?'back':'fwd'; thruChains=new Map(); thruChecked=new Set(); thruToken++;
         searchBtn.disabled=true;searchBtn.textContent='Searching...';
         resultsContainer.innerHTML=`<p class="status-msg">Searching flight records for ${esc(selectedSeason)}...</p>`;
         try{
