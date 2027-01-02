@@ -11,7 +11,7 @@
 
    AIRLINES
      AirlinePicker.load(SUPABASE_URL)
-     const a = AirlinePicker.attach(inputEl, { role: 'airline' })
+     const a = AirlinePicker.attach(inputEl, { role: 'airline', only: Set of names (optional) })
      Data: airline_directory (per-season counts) · fallback: airlines table
      Data also: airline_families + airline_family_members (admin page). Typing a
      family's name (any name it has had) offers the whole family first, then its
@@ -294,13 +294,16 @@
             const q = norm(text);
             if (!q) return [];
             const qWords = wordsOf(text), hits = [];
+            const only = opts && opts.only;   // optional Set of brand names (e.g. the airlines on one board)
             airlineDir.families.forEach(fam => {
                 const v = familyView(fam, season);
-                if (v.members.length < 2) return;   // a one-brand family is just that brand
+                const shown = only ? v.members.filter(m => only.has(m.name)) : v.members;
+                if (shown.length < 2) return;   // a one-brand family is just that brand
                 const m = this.familyTier(v, q, qWords);
-                if (m) hits.push({ e: v, t: m.t, via: m.via });
+                if (m) hits.push({ e: v, t: m.t, via: m.via, shown });
             });
             airlineDir.airlines.forEach(e => {
+                if (only && !only.has(e.name)) return;
                 if (!this.servedIn(e, season)) return;
                 const t = this.tier(e, q, qWords);
                 if (t !== null) hits.push({ e, t });
@@ -316,11 +319,11 @@
         // Ranked rows; a family is followed by its brands that year.
         search(text, opts, season) {
             const rows = [], used = new Set();
-            const push = (e, member, via) => { const k = e.type + ':' + e.code; if (!used.has(k)) { used.add(k); rows.push({ e, member, via }); } };
+            const push = (e, member, via, shown) => { const k = e.type + ':' + e.code; if (!used.has(k)) { used.add(k); rows.push({ e, member, via, shown }); } };
             this.rawMatches(text, opts, season).forEach(h => {
                 if (rows.length >= MAX_SHOWN) return;
-                push(h.e, false, h.via);
-                if (h.e.type === 'family') h.e.members.forEach(m => push(m, true));
+                push(h.e, false, h.via, h.shown);
+                if (h.e.type === 'family') (h.shown || h.e.members).forEach(m => push(m, true));
             });
             return rows.slice(0, MAX_SHOWN + 6);
         },
@@ -336,12 +339,12 @@
                 const fam = airlineDir.families.find(f => f.names.some(x => norm(x) === n));
                 if (fam) { const v = familyView(fam, season || ''); return (v.members.length && ok(v)) ? v : null; }
             }
-            return airlineDir.airlines.find(e => e.nameLc === q && ok(e)) || null;
+            return airlineDir.airlines.find(e => e.nameLc === q && ok(e) && (!opts || !opts.only || opts.only.has(e.name))) || null;
         },
         rowHtml(r, season) {
             const e = r.e;
             if (e.type === 'family') {
-                const n = e.members.length;
+                const n = (r.shown || e.members).length;
                 let meta = `All ${n} brands`;
                 if (r.via) {
                     const when = seasonsAsPrimary(e.fam, r.via).map(s => airlineDir.seasonOrder[s]).filter(x => x !== undefined);
