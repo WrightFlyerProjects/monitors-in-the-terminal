@@ -585,71 +585,76 @@
             .replace(/"/g, '&quot;');
     }
 
-    // Affiliation sets: two tiers.
-    // Base (timeless) -- loaded once at init from airline_affiliates, never changes.
-    // Working -- reset from base at each search start, then season partnerships added.
-    // Both store entries as "airline_1|||airline_2" for O(1) lookup.
-    let baseAffiliationSet     = new Set();
-    let baseAffiliationDisplay = {};
-    let affiliationSet         = new Set();
-    let affiliationDisplay     = {};
+    // ── Airline families (managed on the admin page) ──────────────────────────
+    // Two flights connect in a season when their brands belong to the same family that
+    // season, or their families are partnered that season. A brand in no family that
+    // season connects only with itself. Labels use each family's primary airline that
+    // season (USAir in 1988, US Airways in 2001), joined with " + " across families.
+    let familyNames    = new Map();   // family_id -> family_name (loaded once at start)
+    let familyOf       = new Map();   // brand -> family_id, current season
+    let familyLabel    = new Map();   // family_id -> primary brand, current season
+    let familyPartners = new Map();   // family_id -> Set(partner family_id), current season
+    let familySeason   = null;
 
-    function affiliationKey(a1, a2) {
-        return `${a1}|||${a2}`;
+    async function loadSeasonFamilies(season, signal) {
+        if (familySeason === season) return;
+        const q = `season=eq.${encodeURIComponent(season)}`;
+        try {
+            const [members, partners] = await Promise.all([
+                fetchAll(`${SUPABASE_URL}/airline_family_members?select=airline_name,family_id,role&${q}&order=airline_name.asc`, signal),
+                fetchAll(`${SUPABASE_URL}/family_partnerships?select=family_a,family_b&${q}&order=family_a.asc,family_b.asc`, signal)
+            ]);
+            familyOf = new Map(); familyLabel = new Map(); familyPartners = new Map();
+            members.forEach(m => {
+                familyOf.set(m.airline_name, m.family_id);
+                if (m.role === 'primary') familyLabel.set(m.family_id, m.airline_name);
+            });
+            const link = (a, b) => { if (!familyPartners.has(a)) familyPartners.set(a, new Set()); familyPartners.get(a).add(b); };
+            partners.forEach(p => { link(p.family_a, p.family_b); link(p.family_b, p.family_a); });
+            familySeason = season;
+        } catch (err) {
+            if (err.name === 'AbortError') throw err;
+            console.error('Could not load airline families', err);   // connections fall back to same-brand only
+        }
     }
+
+    const familyFor     = b => familyOf.get(b) || ('brand:' + b);
+    const labelOfFamily = f => f.startsWith('brand:') ? f.slice(6) : (familyLabel.get(f) || familyNames.get(f) || f);
 
     function areAffiliatedAirlines(a1, a2) {
         if (!a1 || !a2) return false;
-        // Fast substring check: catches natural name overlaps like
-        // "Delta Air Lines" / "Delta Shuttle" without needing explicit rows.
-        const n1 = a1.toLowerCase().trim();
-        const n2 = a2.toLowerCase().trim();
-        if (n1.includes(n2) || n2.includes(n1)) return true;
-        // Explicit affiliate/partnership lookup
-        return affiliationSet.has(affiliationKey(a1, a2)) || affiliationSet.has(affiliationKey(a2, a1));
+        if (a1 === a2) return true;
+        const f1 = familyFor(a1), f2 = familyFor(a2);
+        return f1 === f2 || !!(familyPartners.get(f1) && familyPartners.get(f1).has(f2));
     }
 
-    // Returns the display name for a connection's carrier(s).
-    // Walks legs left-to-right, finds the first cross-carrier pair that has an
-    // explicit affiliation/partnership entry, and returns that pair's display_name.
-    // Falls back to the shortest airline name (existing behavior) if no explicit
-    // entry is found -- which handles natural same-name subsidiaries correctly.
+    // An itinerary's label: each family it flies on, in leg order, once each.
     function parentAirline(conn) {
-        const legs = [conn.leg1, conn.leg2, conn.leg3].filter(Boolean);
-
-        // Check each adjacent pair for an explicit display name
-        for (let i = 0; i < legs.length - 1; i++) {
-            const a1 = legs[i].airline_name;
-            const a2 = legs[i + 1].airline_name;
-            if (!a1 || !a2) continue;
-            const disp = affiliationDisplay[affiliationKey(a1, a2)] || affiliationDisplay[affiliationKey(a2, a1)];
-            if (disp) return disp;
-        }
-
-        // Fallback: shortest name (handles same-carrier itineraries and natural
-        // substring subsidiaries that don't need an explicit display row)
-        const names = legs.map(l => l.airline_name).filter(Boolean);
-        if (names.length === 0) return '';
-        return names.reduce((shortest, n) => n.length < shortest.length ? n : shortest, names[0]);
+        const fams = [];
+        [conn.leg1, conn.leg2, conn.leg3].forEach(l => {
+            if (!l || !l.airline_name) return;
+            const f = familyFor(l.airline_name);
+            if (!fams.includes(f)) fams.push(f);
+        });
+        return fams.map(labelOfFamily).join(' + ');
     }
 
-    // All marketing labels a single carrier can present under: its own name,
-    // plus the display_name of any affiliation/partnership it participates in
-    // (checked in both directions, since source rows are directional).
+    // Labels a carrier's flights can appear under: its family, and its family paired
+    // with each partner family (both orders), for the airline chips.
     function labelsForCarrier(carrier) {
-        const out = new Set([carrier]);
-        for (const key in affiliationDisplay) {
-            const parts = key.split('|||');
-            if (parts[0] === carrier || parts[1] === carrier) out.add(affiliationDisplay[key]);
-        }
+        const f = familyFor(carrier), own = labelOfFamily(f), out = new Set([own]);
+        (familyPartners.get(f) || new Set()).forEach(p => {
+            const pl = labelOfFamily(p);
+            out.add(own + ' + ' + pl); out.add(pl + ' + ' + own);
+        });
         return out;
     }
 
-    // Reverse: the carriers that can present under a given label (used to scope
-    // a deepened 2-stop build to just the family the user selected).
+    // Reverse: the carriers in the families a label names (scopes a deepened 2-stop build).
     function carriersForLabel(label, universe) {
+        const parts = new Set(label.split(' + '));
         const out = new Set();
-        universe.forEach(c => { if (labelsForCarrier(c).has(label)) out.add(c); });
+        universe.forEach(c => { if (parts.has(labelOfFamily(familyFor(c)))) out.add(c); });
         return out;
     }
 
@@ -765,27 +770,16 @@
 
     async function initializeDropdowns() {
         try {
-            const [seasonsRes, affiliates] = await Promise.all([
+            const [seasonsRes, families] = await Promise.all([
                 fetch(`${SUPABASE_URL}/seasons?select=season_code,season_label&order=season_order.asc`, { headers: HEADERS }),
-                fetchAll(`${SUPABASE_URL}/airline_affiliates?select=airline_1,airline_2,display_name&order=airline_1.asc,airline_2.asc`),
+                fetchAll(`${SUPABASE_URL}/airline_families?select=family_id,family_name&order=family_id.asc`).catch(err => { console.error(err); return []; }),
                 AirportPicker.load(SUPABASE_URL)
             ]);
             if (!seasonsRes.ok) throw new Error();
 
             const seasons   = await seasonsRes.json();
 
-            // Store timeless affiliates persistently -- these never change between searches.
-            // Partnerships are season-specific and merged in fresh at each search start.
-            baseAffiliationSet     = new Set();
-            baseAffiliationDisplay = {};
-            affiliates.forEach(r => {
-                const key = affiliationKey(r.airline_1, r.airline_2);
-                baseAffiliationSet.add(key);
-                baseAffiliationDisplay[key] = r.display_name;
-            });
-            // Seed the working sets from base (no partnerships yet until first search)
-            affiliationSet     = new Set(baseAffiliationSet);
-            affiliationDisplay = { ...baseAffiliationDisplay };
+            familyNames = new Map(families.map(f => [f.family_id, f.family_name]));
 
             yearInput.innerHTML = `<option value="" disabled selected hidden>Select a Year</option>`;
             seasons.forEach(s => {
@@ -1410,19 +1404,7 @@
             const originFilter = originPicker.filterParam('origin');
             const destFilter   = destPicker.filterParam('dest');
 
-            // Reset working affiliation from timeless base, then layer in this
-            // season's partnerships (so nothing bleeds across seasons).
-            affiliationSet     = new Set(baseAffiliationSet);
-            affiliationDisplay = { ...baseAffiliationDisplay };
-            const partnerships = await fetchAll(
-                `${SUPABASE_URL}/airline_partnerships?select=airline_1,airline_2,display_name&season=eq.${encodeURIComponent(season)}&order=airline_1.asc,airline_2.asc`,
-                signal
-            ).catch(err => { if (err.name === 'AbortError') throw err; console.error(err); return []; });
-            partnerships.forEach(r => {
-                const key = affiliationKey(r.airline_1, r.airline_2);
-                affiliationSet.add(key);
-                affiliationDisplay[key] = r.display_name;
-            });
+            await loadSeasonFamilies(season, signal);   // this season's families and partners
 
             const [resDirect, resLeg1, resLeg2] = await Promise.all([
                 fetchAll(`${base}?${seasonFilter}&${originFilter}&${destFilter}&order=id.asc`, signal),

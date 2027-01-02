@@ -301,22 +301,31 @@
     function timeToMinutes(t){ if(!t) return null; const p=t.split(':'); if(p.length<2) return null; const h=parseInt(p[0],10),m=parseInt(p[1],10); return (isNaN(h)||isNaN(m))?null:h*60+m; }
     function formatTime(t){ if(!t) return '—'; const [hs,ms]=t.split(':'); let h=parseInt(hs,10); const m=ms||'00'; const ap=h>=12?'PM':'AM'; if(h===0)h=12; else if(h>12)h-=12; return h+':'+m+' '+ap; }
     function esc(s){ if(s==null) return ''; return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-    // "Your connections" — the same rule as the Itinerary Finder: natural name overlap
-    // (e.g. Delta Air Lines / Delta Shuttle), or an explicit row in airline_affiliates
-    // (timeless) or this season's airline_partnerships. Gaps are fixed in the tables.
-    let baseAffiliationSet = new Set(), affiliationSet = new Set();
-    const affiliationKey = (a1,a2) => `${a1}|||${a2}`;
+    // "Your connections" — the same rule as the Itinerary Finder: two flights connect in a
+    // season when their brands are in the same airline family that season, or their
+    // families are partnered that season (both managed on the admin page). A brand in no
+    // family that season connects only with itself.
+    let familyOf = new Map(), familyPartners = new Map(), familySeason = null;
     function areAffiliatedAirlines(a1,a2){
         if(!a1||!a2) return false;
-        const n1=a1.toLowerCase().trim(), n2=a2.toLowerCase().trim();
-        if(n1.includes(n2)||n2.includes(n1)) return true;
-        return affiliationSet.has(affiliationKey(a1,a2)) || affiliationSet.has(affiliationKey(a2,a1));
+        if(a1===a2) return true;
+        const f1=familyOf.get(a1)||('brand:'+a1), f2=familyOf.get(a2)||('brand:'+a2);
+        return f1===f2 || !!(familyPartners.get(f1) && familyPartners.get(f1).has(f2));
     }
-    async function loadSeasonAffiliations(season, signal){
-        const rows = await fetchAll(`${SUPABASE_URL}/airline_partnerships?select=airline_1,airline_2&season=eq.${encodeURIComponent(season)}&order=airline_1.asc,airline_2.asc`, signal)
-            .catch(err=>{ if(err.name==='AbortError') throw err; console.error(err); return []; });
-        affiliationSet = new Set(baseAffiliationSet);
-        rows.forEach(r=>affiliationSet.add(affiliationKey(r.airline_1,r.airline_2)));
+    async function loadSeasonFamilies(season, signal){
+        if(familySeason===season) return;
+        const q=`season=eq.${encodeURIComponent(season)}`;
+        try{
+            const [members, partners] = await Promise.all([
+                fetchAll(`${SUPABASE_URL}/airline_family_members?select=airline_name,family_id&${q}&order=airline_name.asc`, signal),
+                fetchAll(`${SUPABASE_URL}/family_partnerships?select=family_a,family_b&${q}&order=family_a.asc,family_b.asc`, signal)
+            ]);
+            familyOf=new Map(members.map(m=>[m.airline_name,m.family_id]));
+            familyPartners=new Map();
+            const link=(a,b)=>{ if(!familyPartners.has(a)) familyPartners.set(a,new Set()); familyPartners.get(a).add(b); };
+            partners.forEach(p=>{ link(p.family_a,p.family_b); link(p.family_b,p.family_a); });
+            familySeason=season;
+        }catch(err){ if(err.name==='AbortError') throw err; console.error('Could not load airline families', err); }
     }
 
     // Day handling. A flight's days field lists the days it DEPARTS; empty = every day.
@@ -355,15 +364,12 @@
 
     async function initialize(){
         try{
-            const [sRes, affiliates] = await Promise.all([
+            const [sRes] = await Promise.all([
                 fetch(`${SUPABASE_URL}/seasons?select=season_code,season_label&order=season_order.asc`,{headers:HEADERS}),
-                fetchAll(`${SUPABASE_URL}/airline_affiliates?select=airline_1,airline_2&order=airline_1.asc,airline_2.asc`).catch(err=>{ console.error(err); return []; }),
                 AirportPicker.load(SUPABASE_URL)
             ]);
             if(!sRes.ok) throw new Error();
             const seasons=await sRes.json();
-            baseAffiliationSet = new Set(affiliates.map(r=>affiliationKey(r.airline_1,r.airline_2)));
-            affiliationSet = new Set(baseAffiliationSet);
             [wiYear,cfYear].forEach(sel=>{
                 sel.innerHTML='<option value="" disabled selected hidden>Select a year</option>';
                 seasons.forEach(s=>{ const o=document.createElement('option'); o.value=s.season_code; o.textContent=s.season_label; sel.appendChild(o); });
@@ -495,7 +501,7 @@
                 fetchAll(`${base}?${seasonFilter}&${cfOriginPicker.filterParam('origin')}&${cfHubPicker.filterParam('dest')}${dayFilter}&order=id.asc`, signal),
                 // No day filter: an onward flight may leave the day after the inbound departs
                 fetchAll(`${base}?${seasonFilter}&${cfHubPicker.filterParam('origin')}&order=id.asc`, signal),
-                loadSeasonAffiliations(year, signal)
+                loadSeasonFamilies(year, signal)
             ]);
             rawOutboundPool=outData;
             await coordsReady;
