@@ -706,6 +706,15 @@
         return days.map(d => rotateDay(d, offset));
     }
 
+    // The days the whole itinerary operates, by the first flight's departure day:
+    // "Daily", up to three days ("Only Mo., We., Fr."), or the days it doesn't ("Except Sa., Su.")
+    function itineraryDaysText(days) {
+        const on = ALL_DAYS.filter(d => (days || ALL_DAYS).includes(d));
+        if (on.length === 7 || !on.length) return 'Daily';
+        const fmt = list => list.map(d => d + '.').join(', ');
+        return on.length <= 3 ? 'Only ' + fmt(on) : 'Except ' + fmt(ALL_DAYS.filter(d => !on.includes(d)));
+    }
+
     function calcLayover(arrMins, depMins) {
         if (arrMins === null || depMins === null) return null;
         let layover = depMins - arrMins;
@@ -1202,7 +1211,7 @@
             const carrierText = conn.isInterline
                 ? [...new Set([conn.leg1, conn.leg2, conn.leg3].filter(Boolean).map(l => l.airline_name))].join(' + ')
                 : conn.parent;
-            const routeSummary = `${esc(conn.leg1.origin_code)} &rarr; ${esc(finalLegForRoute.dest_code)} &nbsp;|&nbsp; ${esc(carrierText)}`;
+            const routeSummary = `${esc(conn.leg1.origin_code)} &rarr; ${esc(finalLegForRoute.dest_code)} &nbsp;|&nbsp; ${esc(carrierText)} &nbsp;|&nbsp; <span class="itin-days" title="Days this itinerary operates (by the first flight's departure)">${esc(itineraryDaysText(conn.validDepartDays))}</span>`;
             const changeNote = (a, b) => (conn.isInterline && !areAffiliatedAirlines(a.airline_name, b.airline_name))
                 ? ` &middot; CHANGE TO ${esc(b.airline_name)}` : '';
             // Day the inbound leg to the second connection departs, when a day filter is on
@@ -1214,7 +1223,7 @@
             html += `
                 <div class="connection-card">
                     <div class="card-header ${headerClass}">
-                        <span>Option #${idx + 1} &nbsp;|&nbsp; ${routeSummary}</span>
+                        <span>${routeSummary}</span>
                         <span class="badge-group">${conn.isInterline ? '<span class="hub-badge interline-badge">INTERLINE</span>' : ''}<span class="hub-badge ${badgeClass}">${badgeText}</span></span>
                     </div>
                     ${legRow(conn.leg1, 'Flight 1')}`;
