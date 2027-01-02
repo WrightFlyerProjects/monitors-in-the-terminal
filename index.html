@@ -520,6 +520,10 @@
     // this are dropped as absurd (BOS–ORD–DEN–MIA is ~2.8). Short trips get more slack,
     // since any hub is a big detour proportionally.
     const CIRCUITY_MAX = 2.0, CIRCUITY_MAX_SHORT = 2.5, SHORT_TRIP_KM = 800;
+    // Very long trips get a tighter limit. Until flights carry real day-change data, a routing
+    // the long way round the globe (WAS–ORD–HKG–JNB, 1.85×) can look quicker than a nonstop.
+    // Real long-haul routings stay inside 1.65× (GRU–JNB–PER–SYD 1.42×, GRU–LAX–SYD 1.64×).
+    const CIRCUITY_MAX_LONG = 1.65, LONG_TRIP_KM = 8000;
     // Long-haul connections (either flight ≥ LONG_HAUL_KM) may wait up to 8 hours, since
     // thin international schedules often meant a morning arrival and an evening departure.
     const LONG_HAUL_KM = 3000, MAX_LAYOVER_LONG_HAUL = 480;
@@ -971,7 +975,7 @@
         if (direct < 1) return true;
         let flown = 0;
         for (let i = 1; i < pts.length; i++) flown += gcKm(pts[i - 1], pts[i]);
-        return flown / direct <= (direct < SHORT_TRIP_KM ? CIRCUITY_MAX_SHORT : CIRCUITY_MAX);
+        return flown / direct <= (direct < SHORT_TRIP_KM ? CIRCUITY_MAX_SHORT : direct >= LONG_TRIP_KM ? CIRCUITY_MAX_LONG : CIRCUITY_MAX);
     }
     function legKm(l) {
         if (l._km !== undefined) return l._km;
